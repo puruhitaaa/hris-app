@@ -33,7 +33,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - DATABASE_URL=postgres://postgres:postgres@db:5432/hris
+      - DATABASE_URL=postgres://postgres:postgres@db:5432/hris?sslmode=disable
       - JWT_SECRET=dev-secret-change-in-production
       - PORT=8080
     healthcheck:
