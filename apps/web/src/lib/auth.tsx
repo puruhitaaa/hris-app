@@ -39,6 +39,7 @@ function getStoredTokens(): AuthTokens | null {
 }
 
 function getStoredUser(): User | null {
+  if (typeof window === "undefined") return null;
   const raw = localStorage.getItem(USER_KEY);
   if (!raw) return null;
   try {
