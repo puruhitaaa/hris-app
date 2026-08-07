@@ -15,7 +15,7 @@ import {
 } from "@hris-app/ui/components/select";
 import { Skeleton } from "@hris-app/ui/components/skeleton";
 import { useLeaveBalance } from "@/hooks/use-leave";
-import { useEmployees } from "@/hooks/use-employees";
+import { useEmployees, useMyEmployee } from "@/hooks/use-employees";
 import { useAuth } from "@/hooks/use-auth";
 
 export const Route = createFileRoute("/_dashboard/leave/balance")({
@@ -27,10 +27,11 @@ function LeaveBalancePage() {
   const isAdminHr = user?.role === "admin" || user?.role === "hr";
 
   // Admin/HR can select any employee; employees see their own balance.
-  // ponytail: looks up employee by user_id from list; upgrade path is a
-  // dedicated GET /api/employees/me endpoint.
   const { data: employees } = useEmployees();
-  const currentEmployee = employees?.find((e) => e.user_id === user?.id);
+  const { data: myEmployee } = useMyEmployee();
+  const currentEmployee = isAdminHr
+    ? employees?.find((e) => e.user_id === user?.id)
+    : myEmployee;
 
   const [selectedEmployeeId, setSelectedEmployeeId] = React.useState<string>("");
 

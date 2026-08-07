@@ -41,7 +41,7 @@ async function body<T>(response: APIResponse): Promise<T> {
 }
 
 function unique(label: string): string {
-  return `${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${label}${Date.now().toString().slice(-6)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
 function relativeHireDate(): string {
@@ -101,7 +101,7 @@ test.describe("Employee CRUD", () => {
   }, testInfo) => {
     test.skip(testInfo.project.name !== "admin", "Run admin API coverage once");
 
-    const listResponse = await request.get(`${baseURL(apiURL)}/api/employees`, {
+    const listResponse = await request.get(`${baseURL(apiURL)}/api/employees?search=${encodeURIComponent(TEST_USERS.employee.email)}`, {
       headers: auth(adminToken),
     });
     expect(listResponse.status()).toBe(200);
@@ -281,7 +281,7 @@ test.describe("Employee CRUD", () => {
     test.skip(testInfo.project.name !== "admin", "Run admin UI coverage once");
     await page.goto("/employees");
     await expect(page.getByRole("heading", { name: "Employees" })).toBeVisible();
-    await expect(page.getByText(TEST_USERS.admin.email)).toBeVisible();
+    await expect(page.getByRole("cell", { name: TEST_USERS.admin.email, exact: true })).toBeVisible();
   });
 });
 

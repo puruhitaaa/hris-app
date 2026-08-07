@@ -13,7 +13,7 @@ func NewMovementRepository(pool *pgxpool.Pool) *MovementRepository {
 	return &MovementRepository{pool: pool}
 }
 
-const movementSelect = `SELECT m.id,m.employee_id,e.first_name||' '||e.last_name,m.movement_type::text,m.effective_date::text,m.old_value,m.new_value,m.reason,m.requested_by,m.approved_by,m.status::text FROM employee_movements m JOIN employees e ON e.id=m.employee_id`
+const movementSelect = `SELECT m.id,m.employee_id,e.first_name||' '||e.last_name,m.movement_type::text,m.effective_date::text,COALESCE(m.old_value,'{}'::jsonb),COALESCE(m.new_value,'{}'::jsonb),m.reason,m.requested_by,m.approved_by,m.status::text FROM employee_movements m JOIN employees e ON e.id=m.employee_id`
 
 func scanMovement(row interface{ Scan(...any) error }, m *model.EmployeeMovement) error {
 	return row.Scan(&m.ID, &m.EmployeeID, &m.EmployeeName, &m.MovementType, &m.EffectiveDate, &m.OldValue, &m.NewValue, &m.Reason, &m.RequestedBy, &m.ApprovedBy, &m.Status)
@@ -37,7 +37,7 @@ func (r *MovementRepository) find(ctx context.Context, id string) (*model.Employ
 }
 
 func (r *MovementRepository) List(ctx context.Context, employeeID, movementType, status string) ([]model.EmployeeMovement, error) {
-	q := movementSelect + ` WHERE ($1='' OR m.employee_id=$1) AND ($2='' OR m.movement_type::text=$2) AND ($3='' OR m.status::text=$3) ORDER BY m.effective_date DESC,m.created_at DESC`
+	q := movementSelect + ` WHERE ($1='' OR m.employee_id=NULLIF($1,'')::uuid) AND ($2='' OR m.movement_type::text=$2) AND ($3='' OR m.status::text=$3) ORDER BY m.effective_date DESC,m.created_at DESC`
 	return r.list(ctx, q, employeeID, movementType, status)
 }
 

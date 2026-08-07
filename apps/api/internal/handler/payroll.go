@@ -184,6 +184,16 @@ func (h *PayrollHandler) Override(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "payroll item not found")
 		return
 	}
+	// Check if the payroll run is locked
+	run, err := h.payroll.FindRun(r.Context(), current.PayrollRunID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not verify payroll run status")
+		return
+	}
+	if run.Status == "locked" {
+		writeError(w, http.StatusConflict, "cannot override items on a locked payroll run")
+		return
+	}
 	*item = *current
 	if req.BaseSalary != nil {
 		item.BaseSalary = *req.BaseSalary

@@ -2,9 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"github.com/hris-app/api/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+var ErrInsufficientLeaveBalance = errors.New("insufficient leave balance")
 
 type LeaveRepository struct{ pool *pgxpool.Pool }
 
@@ -103,8 +106,12 @@ func (r *LeaveRepository) Approve(ctx context.Context, id, approver string) (*mo
 	if e != nil {
 		return nil, e
 	}
-	if _, e = tx.Exec(ctx, `UPDATE employee_leave_balances SET balance=balance-$1,used=used+$1 WHERE employee_id=$2 AND leave_type_id=$3 AND year=$4 AND balance >= $1`, v.Days, v.EmployeeID, v.LeaveTypeID, v.StartDate.Year()); e != nil {
+	tag, e := tx.Exec(ctx, `UPDATE employee_leave_balances SET balance=balance-$1,used=used+$1 WHERE employee_id=$2 AND leave_type_id=$3 AND year=$4 AND balance >= $1`, v.Days, v.EmployeeID, v.LeaveTypeID, v.StartDate.Year())
+	if e != nil {
 		return nil, e
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrInsufficientLeaveBalance
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

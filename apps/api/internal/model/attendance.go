@@ -10,7 +10,7 @@ type AttendanceRecord struct {
 	ClockOut       *string  `json:"clock_out"`
 	Status         string   `json:"status"`
 	HoursWorked    *float64 `json:"hours_worked"`
-	OvertimeHours  float64  `json:"overtime_hours"`
+	OvertimeHours  *float64 `json:"overtime_hours"`
 	Notes          *string  `json:"notes"`
 }
 

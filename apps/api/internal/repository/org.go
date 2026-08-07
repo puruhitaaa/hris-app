@@ -2,7 +2,9 @@ package repository
 
 import (
 	"context"
+	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hris-app/api/internal/model"
@@ -102,6 +104,64 @@ func (r *OrgUnitRepository) GetMembers(ctx context.Context, orgUnitID string) ([
 		members = append(members, e)
 	}
 	return members, rows.Err()
+}
+
+const assignmentSelect = `SELECT a.id, a.employee_id, a.org_unit_id, o.name, a.position,
+	a.is_current, a.effective_date::text, a.end_date::text, a.created_at::text
+	FROM employee_org_assignments a JOIN organizational_units o ON o.id=a.org_unit_id`
+
+func scanAssignment(row interface{ Scan(...any) error }, a *model.OrgAssignment) error {
+	return row.Scan(&a.ID, &a.EmployeeID, &a.OrgUnitID, &a.OrgUnitName, &a.Position, &a.IsCurrent,
+		&a.EffectiveDate, &a.EndDate, &a.CreatedAt)
+}
+
+func (r *OrgUnitRepository) Assign(ctx context.Context, orgUnitID, employeeID, position, effectiveDate string) (*model.OrgAssignment, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Lock the employee row so repeated assignments cannot create duplicate current rows.
+	if err := tx.QueryRow(ctx, `SELECT id FROM employees WHERE id=$1 FOR UPDATE`, employeeID).Scan(new(string)); err != nil {
+		return nil, err
+	}
+	var existingID string
+	err = tx.QueryRow(ctx, `SELECT id FROM employee_org_assignments
+		WHERE employee_id=$1 AND org_unit_id=$2 AND position=$3 AND effective_date=$4::date AND is_current
+		FOR UPDATE`, employeeID, orgUnitID, position, effectiveDate).Scan(&existingID)
+	if err == nil {
+		assignment := new(model.OrgAssignment)
+		if err = scanAssignment(tx.QueryRow(ctx, assignmentSelect+` WHERE a.id=$1`, existingID), assignment); err != nil {
+			return nil, err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+		return assignment, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+
+	if _, err = tx.Exec(ctx, `UPDATE employee_org_assignments SET is_current=false, end_date=$2::date-1
+		WHERE employee_id=$1 AND is_current`, employeeID, effectiveDate); err != nil {
+		return nil, err
+	}
+	var id string
+	if err = tx.QueryRow(ctx, `INSERT INTO employee_org_assignments
+		(employee_id, org_unit_id, position, effective_date)
+		VALUES ($1,$2,$3,$4::date) RETURNING id`, employeeID, orgUnitID, position, effectiveDate).Scan(&id); err != nil {
+		return nil, err
+	}
+	assignment := new(model.OrgAssignment)
+	if err = scanAssignment(tx.QueryRow(ctx, assignmentSelect+` WHERE a.id=$1`, id), assignment); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return assignment, nil
 }
 
 func (r *OrgUnitRepository) HasChildren(ctx context.Context, id string) (bool, error) {

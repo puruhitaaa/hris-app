@@ -25,7 +25,7 @@ function EmployeeListPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [search, setSearch] = React.useState("");
-  const [status, setStatus] = React.useState<string>("all");
+  const [status, setStatus] = React.useState<string>("active");
 
   const { data: employees, isLoading } = useEmployees({
     search: search || undefined,

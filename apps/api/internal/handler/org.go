@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -12,7 +13,7 @@ import (
 )
 
 type OrgHandler struct {
-	orgs *repository.OrgUnitRepository
+	orgs  *repository.OrgUnitRepository
 	audit *repository.AuditRepository
 }
 
@@ -89,4 +90,27 @@ func (h *OrgHandler) Members(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, members)
+}
+
+func (h *OrgHandler) Assign(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		EmployeeID    string `json:"employee_id"`
+		Position      string `json:"position"`
+		EffectiveDate string `json:"effective_date"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.EmployeeID == "" || req.Position == "" || req.EffectiveDate == "" {
+		writeError(w, http.StatusBadRequest, "employee_id, position and effective_date required")
+		return
+	}
+	if _, err := time.Parse("2006-01-02", req.EffectiveDate); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid effective_date")
+		return
+	}
+	assignment, err := h.orgs.Assign(r.Context(), chi.URLParam(r, "id"), req.EmployeeID, req.Position, req.EffectiveDate)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not assign employee")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "assign", "org_assignment", assignment.ID, nil, nil)
+	writeJSON(w, http.StatusCreated, assignment)
 }

@@ -2,9 +2,11 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/hris-app/api/internal/model"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -95,7 +97,7 @@ func (r *AttendanceRepository) ListAll(ctx context.Context, from, to, department
 		AND ($2='' OR a.attendance_date <= NULLIF($2,'')::date)
 		AND ($3='' OR ou.name=$3 OR ou.id::text=$3)
 		AND ($4='' OR a.status::text=$4)
-		AND ($5='' OR a.employee_id=$5)
+		AND ($5='' OR a.employee_id=NULLIF($5,'')::uuid)
 		ORDER BY a.attendance_date DESC, e.last_name, e.first_name
 		LIMIT $6 OFFSET $7`
 	return r.query(ctx, q, []any{from, to, department, status, employeeID, limit, offset})
@@ -158,13 +160,16 @@ func (r *AttendanceRepository) CreateCorrection(ctx context.Context, c *model.At
 		FROM attendance_records a WHERE a.id=$1 AND a.employee_id=$5
 		RETURNING id`, c.AttendanceRecordID, nullableString(c.RequestedClockIn), nullableString(c.RequestedClockOut), c.Reason, c.RequestedBy).Scan(&id)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("attendance record not found or access denied: %w", err)
+		}
 		return nil, err
 	}
 	return r.findCorrection(ctx, id)
 }
 
 func (r *AttendanceRepository) ListCorrections(ctx context.Context, status, employeeID string) ([]model.AttendanceCorrection, error) {
-	q := `SELECT ` + correctionColumns + correctionFrom + ` WHERE ($1='' OR c.status::text=$1) AND ($2='' OR c.requested_by=$2) ORDER BY c.created_at DESC`
+	q := `SELECT ` + correctionColumns + correctionFrom + ` WHERE ($1='' OR c.status::text=$1) AND ($2='' OR c.requested_by=NULLIF($2,'')::uuid) ORDER BY c.created_at DESC`
 	rows, err := r.pool.Query(ctx, q, status, employeeID)
 	if err != nil {
 		return nil, err

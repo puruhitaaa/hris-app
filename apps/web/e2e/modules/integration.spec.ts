@@ -1,6 +1,6 @@
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { expect, test } from "../fixtures";
-import { getSeedData, type SeedData, TEST_PASSWORD, TEST_USERS } from "../seed";
+import { allocatePayrollPeriod, getSeedData, type SeedData, TEST_PASSWORD, TEST_USERS } from "../seed";
 
 type Role = "admin" | "hr" | "manager" | "employee";
 type Tokens = Record<Role, string>;
@@ -64,17 +64,6 @@ function auth(token: string) {
 
 function today(): string {
 	return new Date().toISOString().slice(0, 10);
-}
-
-function dateInDays(days: number): string {
-	const date = new Date();
-	date.setUTCDate(date.getUTCDate() + days);
-	return date.toISOString().slice(0, 10);
-}
-
-function uniquePeriod(offset: number): { start: string; end: string } {
-	const startOffset = offset + (Date.now() % 10_000);
-	return { end: dateInDays(startOffset + 1), start: dateInDays(startOffset) };
 }
 
 function uniqueSuffix(): string {
@@ -175,6 +164,8 @@ test.describe("Cross-module integration flows", () => {
 			"Runs once in the admin project"
 		);
 
+		let employee: Employee | undefined;
+		try {
 		const suffix = uniqueSuffix();
 		const email = `integration-${suffix}@hris.test`;
 		const password = "Integration1234!";
@@ -195,7 +186,7 @@ test.describe("Cross-module integration flows", () => {
 			},
 		});
 		await expectStatus(profile, 201);
-		const employee = await body<Employee>(profile);
+		employee = await body<Employee>(profile);
 		expect(registered.user.role).toBe("employee");
 
 		const employeeAuth = await login(request, apiURL, email, password);
@@ -216,18 +207,19 @@ test.describe("Cross-module integration flows", () => {
 		);
 		await expectStatus(attendanceResponse, 200);
 		const attendance = (await body<Attendance[]>(attendanceResponse)).find(
-			(record) => record.employee_id === employee.id
+			(record) => record.employee_id === employee!.id
 		);
 		expect(attendance?.clock_in).toBeTruthy();
 		expect(attendance?.clock_out).toBeTruthy();
 
-		await createSalary(request, apiURL, employee.id, hrToken, adminToken, 5200);
+		await createSalary(request, apiURL, employee!.id, hrToken, adminToken, 5200);
+		const period = await allocatePayrollPeriod(request, apiURL, hrToken);
 		const run = await createPayrollRun(
 			request,
 			apiURL,
 			hrToken,
-			today(),
-			dateInDays(30 + (Date.now() % 300))
+			period.start,
+			period.end
 		);
 		const approval = await request.put(
 			`${apiURL}/api/payroll/runs/${run.id}/approve`,
@@ -242,7 +234,7 @@ test.describe("Cross-module integration flows", () => {
 		);
 		await expectStatus(itemsResponse, 200);
 		const item = (await body<PayrollItem[]>(itemsResponse)).find(
-			(candidate) => candidate.employee_id === employee.id
+			(candidate) => candidate.employee_id === employee!.id
 		);
 		expect(item).toBeDefined();
 		expect(item?.gross_pay).toBeCloseTo(
@@ -273,6 +265,17 @@ test.describe("Cross-module integration flows", () => {
 			item ? item.gross_pay - item.net_pay : 0,
 			2
 		);
+		} finally {
+			if (employee) {
+				const response = await request.delete(
+					`${apiURL}/api/employees/${employee.id}`,
+					{
+						...auth(adminToken),
+					}
+				);
+				expect([204, 404]).toContain(response.status());
+			}
+		}
 	});
 
 	test("approved leave is absent from attendance and becomes a payroll deduction", async ({
@@ -293,11 +296,60 @@ test.describe("Cross-module integration flows", () => {
 			auth(employeeToken)
 		);
 		await expectStatus(balancesResponse, 200);
-		const balances = await body<LeaveBalance[]>(balancesResponse);
+		const balances = (await body<LeaveBalance[]>(balancesResponse)) ?? [];
 		const balanceBefore = balances.find(
 			(entry) => entry.leave_type_id === seeded.leaveTypeIds.annual
 		);
 		expect(balanceBefore?.balance).toBeGreaterThanOrEqual(1);
+
+		await createSalary(
+			request,
+			apiURL,
+			seeded.employee.employeeId,
+			hrToken,
+			adminToken,
+			6000
+		);
+		// Allocate payroll period first so we can place the leave within it.
+		const period = await allocatePayrollPeriod(request, apiURL, hrToken);
+		const periodYear = new Date(period.start).getUTCFullYear();
+
+		// Ensure leave balance exists for the year the payroll period falls in.
+		// allocatePayrollPeriod pushes dates far into the future; global setup only seeds
+		// balances for the current and next year, so we may need to create one here.
+		const seedYearBalance = await request.get(
+			`${apiURL}/api/employees/${seeded.employee.employeeId}/leave-balance?year=${periodYear}`,
+			auth(employeeToken)
+		);
+		await expectStatus(seedYearBalance, 200);
+		const seedYearBalances = (await body<LeaveBalance[]>(seedYearBalance)) ?? [];
+		const seedYearBalanceEntry = seedYearBalances.find(
+			(entry) => entry.leave_type_id === seeded.leaveTypeIds.annual
+		);
+		if (!seedYearBalanceEntry || seedYearBalanceEntry.balance < 1) {
+			const setRes = await request.post(
+				`${apiURL}/api/employees/${seeded.employee.employeeId}/leave-balance`,
+				{
+					...auth(adminToken),
+					data: {
+						leave_type_id: seeded.leaveTypeIds.annual,
+						year: periodYear,
+						balance: 20,
+					},
+				}
+			);
+			expect([204, 200]).toContain(setRes.status());
+		}
+
+		// Re-read the balance for the actual year we'll use in assertions.
+		const periodBalRes = await request.get(
+			`${apiURL}/api/employees/${seeded.employee.employeeId}/leave-balance?year=${periodYear}`,
+			auth(employeeToken)
+		);
+		await expectStatus(periodBalRes, 200);
+		const periodBalanceBefore = ((await body<LeaveBalance[]>(periodBalRes)) ?? []).find(
+			(entry) => entry.leave_type_id === seeded.leaveTypeIds.annual
+		);
 
 		const requestsResponse = await request.get(
 			`${apiURL}/api/leave-requests`,
@@ -305,17 +357,43 @@ test.describe("Cross-module integration flows", () => {
 		);
 		await expectStatus(requestsResponse, 200);
 		const existing = await body<LeaveRequest[]>(requestsResponse);
+
+		// Cancel any pre-existing leaves for this employee that overlap the allocated
+		// period so the payroll deduction assertion is not inflated by stale data.
+		const overlapping = existing.filter(
+			(l) =>
+				l.start_date <= period.end &&
+				l.end_date >= period.start &&
+				l.status !== "cancelled"
+		);
+		for (const l of overlapping) {
+			await request.put(
+				`${apiURL}/api/leave-requests/${l.id}/cancel`,
+				...auth(employeeToken)
+			);
+		}
+
+		// Pick a day inside the payroll period that does not collide with remaining leave.
+		const periodDays = Math.round(
+			(Date.parse(period.end) - Date.parse(period.start)) / 86_400_000
+		);
 		const leaveStartOffset = Array.from(
-			{ length: 30 },
-			(_, index) => index + 2
+			{ length: periodDays },
+			(_, index) => index
 		).find((offset) => {
-			const candidate = dateInDays(offset);
+			const candidate = new Date(Date.parse(period.start) + offset * 86_400_000)
+				.toISOString()
+				.slice(0, 10);
 			return !existing.some(
 				(leave) => leave.start_date <= candidate && leave.end_date >= candidate
 			);
 		});
 		expect(leaveStartOffset).toBeDefined();
-		const leaveStart = dateInDays(leaveStartOffset ?? 2);
+		const leaveStart = new Date(
+			Date.parse(period.start) + (leaveStartOffset ?? 0) * 86_400_000
+		)
+			.toISOString()
+			.slice(0, 10);
 		const leaveEnd = leaveStart;
 
 		const leaveResponse = await request.post(`${apiURL}/api/leave-requests`, {
@@ -337,15 +415,15 @@ test.describe("Cross-module integration flows", () => {
 		expect((await body<LeaveRequest>(approval)).status).toBe("approved");
 
 		const balancesAfterResponse = await request.get(
-			`${apiURL}/api/employees/${seeded.employee.employeeId}/leave-balance`,
+			`${apiURL}/api/employees/${seeded.employee.employeeId}/leave-balance?year=${periodYear}`,
 			auth(employeeToken)
 		);
 		await expectStatus(balancesAfterResponse, 200);
 		const balanceAfter = (
-			await body<LeaveBalance[]>(balancesAfterResponse)
+			(await body<LeaveBalance[]>(balancesAfterResponse)) ?? []
 		).find((entry) => entry.leave_type_id === seeded.leaveTypeIds.annual);
 		expect(balanceAfter?.balance).toBeCloseTo(
-			(balanceBefore?.balance ?? 0) - leave.days,
+			(periodBalanceBefore?.balance ?? 0) - leave.days,
 			2
 		);
 
@@ -361,20 +439,12 @@ test.describe("Cross-module integration flows", () => {
 			)
 		).toBeFalsy();
 
-		await createSalary(
-			request,
-			apiURL,
-			seeded.employee.employeeId,
-			hrToken,
-			adminToken,
-			6000
-		);
 		const run = await createPayrollRun(
 			request,
 			apiURL,
 			hrToken,
-			leaveStart,
-			leaveEnd
+			period.start,
+			period.end
 		);
 		const itemsResponse = await request.get(
 			`${apiURL}/api/payroll/runs/${run.id}/items`,
@@ -416,7 +486,7 @@ test.describe("Role-based access matrix", () => {
 				await login(request, apiURL, TEST_USERS.manager.email, TEST_PASSWORD)
 			).access_token,
 		};
-		const period = uniquePeriod(400);
+		const period = await allocatePayrollPeriod(request, apiURL, hrToken);
 		const run = await createPayrollRun(
 			request,
 			apiURL,
@@ -479,7 +549,7 @@ test.describe("Role-based access matrix", () => {
 				path: `/api/reports/payslips/${run.id}`,
 			},
 			{
-				allowed: ["admin", "hr"],
+				allowed: ["admin", "hr", "manager"],
 				name: "payroll summary",
 				path: `/api/reports/payroll-summary?period=${run.id}`,
 			},
@@ -516,7 +586,7 @@ test.describe("PRD edge-case coverage", () => {
 			"Runs once in the admin project"
 		);
 
-		const period = uniquePeriod(500);
+		const period = await allocatePayrollPeriod(request, apiURL, hrToken);
 		const run = await createPayrollRun(
 			request,
 			apiURL,

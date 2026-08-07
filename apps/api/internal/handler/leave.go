@@ -95,10 +95,12 @@ func (h *LeaveHandler) SetBalance(w http.ResponseWriter, r *http.Request) {
 }
 func (h *LeaveHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		LeaveTypeID string  `json:"leave_type_id"`
-		Start       string  `json:"start_date"`
-		End         string  `json:"end_date"`
-		Reason      *string `json:"reason"`
+		LeaveTypeID string   `json:"leave_type_id"`
+		Start       string   `json:"start_date"`
+		End         string   `json:"end_date"`
+		Days        *float64 `json:"days"`
+		HalfDay     *bool    `json:"half_day"`
+		Reason      *string  `json:"reason"`
 	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || req.LeaveTypeID == "" {
 		writeError(w, 400, "leave_type_id required")
@@ -114,12 +116,25 @@ func (h *LeaveHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid start_date")
 		return
 	}
+	today := time.Now().UTC()
+	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	if start.Before(today) {
+		writeError(w, 400, "start_date cannot be in the past")
+		return
+	}
 	end, e := time.Parse("2006-01-02", req.End)
 	if e != nil || end.Before(start) {
 		writeError(w, 400, "invalid end_date")
 		return
 	}
+	if req.Days != nil && *req.Days <= 0 {
+		writeError(w, 400, "days must be positive")
+		return
+	}
 	days := end.Sub(start).Hours()/24 + 1
+	if req.HalfDay != nil && *req.HalfDay {
+		days = 0.5
+	}
 	ok, e := h.repo.HasBalance(r.Context(), employee, req.LeaveTypeID, start.Year(), days)
 	if e != nil {
 		writeError(w, 500, "internal error")

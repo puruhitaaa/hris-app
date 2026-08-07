@@ -2,12 +2,17 @@ import { Link, Outlet, createFileRoute, redirect, useRouterState } from "@tansta
 import { cn } from "@hris-app/ui/lib/utils";
 
 export const Route = createFileRoute("/_dashboard/reports")({
-  beforeLoad: () => {
+  beforeLoad: ({ location }) => {
     const userStr = localStorage.getItem("hris_user");
-    if (!userStr) throw redirect({ to: "/login" });
-    const user = JSON.parse(userStr);
-    if (user.role !== "admin" && user.role !== "hr")
+    if (!userStr) {
+      throw redirect({ to: "/login" });
+    }
+    const user = JSON.parse(userStr) as { role: string };
+    // Employees can view their own payslip but not other reports.
+    const { pathname } = location;
+    if (user.role !== "admin" && user.role !== "hr" && !pathname.startsWith("/reports/payslip/")) {
       throw redirect({ to: "/" });
+    }
   },
   component: ReportsLayout,
 });

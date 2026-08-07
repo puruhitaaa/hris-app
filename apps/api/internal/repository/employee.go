@@ -57,7 +57,7 @@ func (r *EmployeeRepository) Create(ctx context.Context, e *model.Employee) (*mo
 	err := r.pool.QueryRow(ctx, `INSERT INTO employees
 		(user_id, employee_number, first_name, last_name, date_of_birth, gender, phone, address,
 		emergency_contact_name, emergency_contact_phone, hire_date, status)
-		VALUES ($1, COALESCE(NULLIF($2, ''), 'EMP-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))), $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE(NULLIF($12, ''), 'active')::employment_status)
+		VALUES ($1, COALESCE(NULLIF($2, ''), 'EMP-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8))), $3, $4, NULLIF($5, '')::date, $6, $7, $8, $9, $10, $11, COALESCE(NULLIF($12, ''), 'active')::employment_status)
 		RETURNING id`, e.UserID, e.EmployeeNumber, e.FirstName, e.LastName, e.DateOfBirth, e.Gender, e.Phone,
 		e.Address, e.EmergencyContactName, e.EmergencyContactPhone, e.HireDate, e.Status).Scan(&id)
 	if err != nil {
@@ -77,8 +77,8 @@ func (r *EmployeeRepository) FindByID(ctx context.Context, id string) (*model.Em
 func (r *EmployeeRepository) Update(ctx context.Context, id string, e *model.Employee) (*model.Employee, error) {
 	var updatedID string
 	err := r.pool.QueryRow(ctx, `UPDATE employees SET employee_number=$2, first_name=$3, last_name=$4,
-		date_of_birth=$5, gender=$6, phone=$7, address=$8, emergency_contact_name=$9,
-		emergency_contact_phone=$10, hire_date=$11 WHERE id=$1 RETURNING id`, id, e.EmployeeNumber,
+		date_of_birth=NULLIF($5, '')::date, gender=$6, phone=$7, address=$8, emergency_contact_name=$9,
+		emergency_contact_phone=$10, hire_date=NULLIF($11, '')::date WHERE id=$1 RETURNING id`, id, e.EmployeeNumber,
 		e.FirstName, e.LastName, e.DateOfBirth, e.Gender, e.Phone, e.Address, e.EmergencyContactName,
 		e.EmergencyContactPhone, e.HireDate).Scan(&updatedID)
 	if err != nil {

@@ -31,6 +31,13 @@ export function useEmployee(id: string) {
   });
 }
 
+export function useMyEmployee() {
+  return useQuery({
+    queryKey: ["employees", "me"],
+    queryFn: () => api.get<Employee>("/api/employees/me"),
+  });
+}
+
 export function useCreateEmployee() {
   const qc = useQueryClient();
   return useMutation({

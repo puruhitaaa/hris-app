@@ -11,6 +11,8 @@ export const TEST_USERS = {
   employee: { email: "employee@hris.test", password: TEST_PASSWORD },
 } as const;
 
+export const SEED_LEAVE_BALANCES = { annual: 20, sick: 10 } as const;
+
 type Role = keyof typeof TEST_USERS;
 
 export type SeedUser = {
@@ -37,11 +39,44 @@ export type AuthResponse = {
 };
 
 type UserResponse = { id: string; email: string; role: string };
-type EmployeeResponse = { id: string; email: string; employee_number: string };
+type EmployeeResponse = { id: string; email: string; employee_number: string; status: string };
 type OrgUnitResponse = { id: string; name: string; code?: string };
 type ShiftPatternResponse = { id: string; name: string };
 type LeaveTypeResponse = { id: string; name: string; code: string };
 type HolidayResponse = { id: string; name: string; holiday_date: string };
+type PayrollPeriod = { start: string; end: string };
+type PayrollRunPeriod = { period_end: string };
+type APIRequestContextLike = {
+  get(url: string, options?: { headers?: Record<string, string> }): Promise<{
+    status(): number;
+    json(): Promise<unknown>;
+  }>;
+};
+
+let payrollPeriodNextStart = Number.NEGATIVE_INFINITY;
+
+export async function allocatePayrollPeriod(
+  requester: APIRequestContextLike,
+  apiURL: string,
+  token: string,
+): Promise<PayrollPeriod> {
+  const response = await requester.get(`${apiURL}/api/payroll/runs`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (response.status() !== 200) throw new Error(`GET /api/payroll/runs returned ${response.status()}`);
+  const runs = (await response.json()) as PayrollRunPeriod[];
+  const maxEnd = runs.reduce((latest, run) => {
+    const end = Date.parse(run.period_end);
+    return Number.isNaN(end) ? latest : Math.max(latest, end);
+  }, Number.NEGATIVE_INFINITY);
+  const day = 24 * 60 * 60 * 1_000;
+  const futureBase = Date.now() + 365 * day;
+  const startTime = Math.max(Number.isFinite(maxEnd) ? maxEnd + day : futureBase, futureBase, payrollPeriodNextStart);
+  payrollPeriodNextStart = startTime + 28 * day;
+  const start = new Date(startTime);
+  const end = new Date(startTime + 27 * day);
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
 
 export async function getSeedData(): Promise<SeedData> {
   return JSON.parse(await readFile(resolve(process.cwd(), "e2e/.auth/seed-data.json"), "utf8")) as SeedData;
@@ -173,14 +208,17 @@ export async function seedTestData(API_URL = DEFAULT_API_URL): Promise<SeedData>
     manager: { first_name: "Manager", last_name: "Person", email: TEST_USERS.manager.email, hire_date: "2024-01-20", employee_number: "EMP003" },
     employee: { first_name: "Employee", last_name: "Worker", email: TEST_USERS.employee.email, hire_date: "2024-03-01", employee_number: "EMP004" },
   } as const;
-  const existingEmployees = async () =>
-    requestJson<EmployeeResponse[]>(API_URL, "/api/employees", { headers: authHeaders(auth.admin.access_token) });
   const employees = {} as Record<Role, EmployeeResponse>;
   for (const role of Object.keys(employeeDetails) as Role[]) {
+    const email = TEST_USERS[role].email;
+    const num = employeeDetails[role].employee_number;
     employees[role] = await createOrFind(
       () => requestJson<EmployeeResponse>(API_URL, "/api/employees", { method: "POST", headers: authHeaders(auth.admin.access_token), body: JSON.stringify(employeeDetails[role]) }),
-      async () => (await existingEmployees()).find((employee) => employee.email === TEST_USERS[role].email || employee.employee_number === employeeDetails[role].employee_number),
-      `employee ${TEST_USERS[role].email}`,
+      async () => {
+        const results = await requestJson<EmployeeResponse[]>(API_URL, `/api/employees?search=${encodeURIComponent(email)}`, { headers: authHeaders(auth.admin.access_token) });
+        return results.find((employee) => employee.email === email || employee.employee_number === num);
+      },
+      `employee ${email}`,
     );
     console.log(`[e2e] Employee profile ready: ${TEST_USERS[role].email}`);
   }
@@ -190,6 +228,17 @@ export async function seedTestData(API_URL = DEFAULT_API_URL): Promise<SeedData>
     async () => findOrgUnit(await requestJson<OrgUnitResponse[]>(API_URL, "/api/org-units", { headers: authHeaders(auth.admin.access_token) }), "Engineering", "ENG"),
     "Engineering org unit",
   );
+  const currentMembers = await requestJson<EmployeeResponse[]>(API_URL, `/api/org-units/${orgUnit.id}/members`, {
+    headers: authHeaders(auth.admin.access_token),
+  });
+  for (const role of Object.keys(employees) as Role[]) {
+    if (currentMembers.some(({ id }) => id === employees[role].id)) continue;
+    await requestJson(API_URL, `/api/org-units/${orgUnit.id}/assignments`, {
+      method: "POST",
+      headers: authHeaders(auth.admin.access_token),
+      body: JSON.stringify({ employee_id: employees[role].id, position: "Engineer", effective_date: "2024-01-01" }),
+    });
+  }
 
   const patterns = await requestJson<ShiftPatternResponse[]>(API_URL, "/api/shift-patterns", { headers: authHeaders(auth.admin.access_token) });
   const shiftPattern = await createOrFind(
@@ -213,20 +262,19 @@ export async function seedTestData(API_URL = DEFAULT_API_URL): Promise<SeedData>
     leaveTypeIds[key] = leaveType.id;
   }
 
-  const leaveBalances = { annual: 20, sick: 10 } as const;
   const currentYear = new Date().getFullYear();
   for (const role of Object.keys(employees) as Role[]) {
     for (const key of Object.keys(leaveTypeIds) as (keyof typeof leaveTypeIds)[]) {
       await requestJson<void>(API_URL, `/api/employees/${employees[role].id}/leave-balance`, {
         method: "POST",
         headers: authHeaders(auth.admin.access_token),
-        body: JSON.stringify({ leave_type_id: leaveTypeIds[key], year: currentYear, balance: leaveBalances[key] }),
+        body: JSON.stringify({ leave_type_id: leaveTypeIds[key], year: currentYear, balance: SEED_LEAVE_BALANCES[key] }),
       });
     }
   }
 
   const holidays = await requestJson<HolidayResponse[]>(API_URL, "/api/holidays", { headers: authHeaders(auth.admin.access_token) });
-  const newYearDate = dateInDays(30);
+  const newYearDate = dateInDays(60);
   const holiday = await createOrFind(
     () => requestJson<HolidayResponse>(API_URL, "/api/holidays", { method: "POST", headers: authHeaders(auth.admin.access_token), body: JSON.stringify({ name: "New Year", holiday_date: newYearDate, is_recurring: true }) }),
     async () => holidays.find(({ name, holiday_date }) => name === "New Year" && holiday_date === newYearDate),

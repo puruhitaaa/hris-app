@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { getSeedData, TEST_USERS, TEST_PASSWORD, DEFAULT_API_URL } from "../seed";
+import { allocatePayrollPeriod, getSeedData, TEST_USERS, TEST_PASSWORD, DEFAULT_API_URL } from "../seed";
 
 type JsonObject = Record<string, unknown>;
 
@@ -63,8 +63,6 @@ type SummaryRow = {
 
 type Period = { start: string; end: string };
 
-let periodSequence = 0;
-
 function auth(token: string) {
   return { headers: { Authorization: `Bearer ${token}` } };
 }
@@ -78,13 +76,8 @@ async function json<T>(response: Awaited<ReturnType<APIRequestContext["get"]>>, 
   return (await response.json()) as T;
 }
 
-function uniquePeriod(): Period {
-  // Keep periods deterministic in shape while avoiding the unique-period database index.
-  const dayOffset = (Date.now() + periodSequence++) % 9000;
-  const now = new Date();
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + dayOffset));
-  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate() + 27));
-  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+function seededEmployeeIds(seedData: Awaited<ReturnType<typeof getSeedData>>): string[] {
+  return [seedData.admin.employeeId, seedData.hr.employeeId, seedData.manager.employeeId, seedData.employee.employeeId];
 }
 
 async function recordMovement(
@@ -163,7 +156,7 @@ async function createProcessedRun(
   seedData: Awaited<ReturnType<typeof getSeedData>>,
 ): Promise<PayrollRun> {
   await seedPayrollSalaries(request, apiURL, hrToken, adminToken, seedData);
-  const run = await createRun(request, apiURL, hrToken, uniquePeriod());
+  const run = await createRun(request, apiURL, hrToken, await allocatePayrollPeriod(request, apiURL, hrToken));
 
   // The API currently processes a newly-created run synchronously. Preserve the
   // draft -> processing -> pending_approval assertion when that endpoint is split.
@@ -231,7 +224,7 @@ test.describe("employee movements", () => {
 test.describe("payroll run lifecycle", () => {
   test("HR can create and process a run, then admin can approve and lock it", async ({ request, apiURL, hrToken, adminToken, seedData }) => {
     await seedPayrollSalaries(request, apiURL, hrToken, adminToken, seedData);
-    const created = await createRun(request, apiURL, hrToken, uniquePeriod());
+    const created = await createRun(request, apiURL, hrToken, await allocatePayrollPeriod(request, apiURL, hrToken));
     expect(["draft", "pending_approval"]).toContain(created.status);
 
     let pending = created;
@@ -283,7 +276,7 @@ test.describe("payroll run lifecycle", () => {
   test("payroll totals equal the sum of processed items", async ({ request, apiURL, hrToken, adminToken, seedData }) => {
     const run = await createProcessedRun(request, apiURL, hrToken, adminToken, seedData);
     const items = await listItems(request, apiURL, hrToken, run.id);
-    expect(items.length).toBe(4);
+    expect(items.length).toBe(seededEmployeeIds(seedData).length);
     expect(run.total_employees).toBe(items.length);
     expect(run.total_gross).toBeCloseTo(items.reduce((sum, item) => sum + item.gross_pay, 0), 2);
     expect(run.total_deductions).toBeCloseTo(items.reduce((sum, item) => sum + item.total_deductions, 0), 2);
@@ -322,7 +315,7 @@ test.describe("payroll items and payslips", () => {
     const run = await createProcessedRun(request, apiURL, hrToken, adminToken, seedData);
     const response = await request.get(`${apiURL}/api/reports/payslips/${run.id}`, auth(hrToken));
     const payslips = await json<Array<{ employee_id: string; net_pay: number; status: string }>>(response, 200);
-    expect(payslips).toHaveLength(4);
+    expect(payslips).toHaveLength(seededEmployeeIds(seedData).length);
     expect(payslips.every((payslip) => payslip.net_pay >= 0 && payslip.status === run.status)).toBeTruthy();
 
     const adminResponse = await request.get(`${apiURL}/api/reports/payslips/${run.id}`, auth(adminToken));
@@ -372,7 +365,8 @@ test.describe("payroll reports", () => {
 
 test.describe("role-based payroll access", () => {
   test("employee cannot initiate or approve payroll runs", async ({ request, apiURL, employeeToken, adminToken, hrToken, seedData }) => {
-    const createResponse = await request.post(`${apiURL}/api/payroll/runs`, jsonAuth(employeeToken, { period_start: uniquePeriod().start, period_end: uniquePeriod().end }));
+    const period = await allocatePayrollPeriod(request, apiURL, adminToken);
+    const createResponse = await request.post(`${apiURL}/api/payroll/runs`, jsonAuth(employeeToken, { period_start: period.start, period_end: period.end }));
     expect(createResponse.status()).toBe(403);
 
     const run = await createProcessedRun(request, apiURL, hrToken, adminToken, seedData);
@@ -399,7 +393,7 @@ test.describe("role-based payroll access", () => {
 
 test.describe("payroll edge cases", () => {
   test("a mid-period hire is represented in the payroll calculation", async ({ request, apiURL, hrToken, adminToken, seedData }) => {
-    const period = uniquePeriod();
+    const period = await allocatePayrollPeriod(request, apiURL, hrToken);
     const movement = await recordMovement(request, apiURL, hrToken, seedData.employee.employeeId, "hire", { base_salary: 6000, hire_date: period.start }, "Mid-period hire fixture");
     await approveMovement(request, apiURL, adminToken, movement.id);
     const run = await createRun(request, apiURL, hrToken, period);
@@ -412,7 +406,7 @@ test.describe("payroll edge cases", () => {
   test("a payroll period with no attendance data still produces a run and items", async ({ request, apiURL, hrToken, adminToken, seedData }) => {
     const run = await createProcessedRun(request, apiURL, hrToken, adminToken, seedData);
     const items = await listItems(request, apiURL, hrToken, run.id);
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(seededEmployeeIds(seedData).length);
     expect(run.status).toBe("pending_approval");
   });
 

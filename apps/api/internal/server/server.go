@@ -40,6 +40,7 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 	userHandler := handler.NewUserHandler(users, audits)
 	r.Route("/api", func(api chi.Router) {
 		api.Use(appmiddleware.JWT(jwtSecret))
+		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/employees/me", employeeHandler.Me)
 		api.With(appmiddleware.RequireRole("admin", "hr")).Get("/employees", employeeHandler.List)
 		api.With(appmiddleware.RequireRole("admin", "hr")).Post("/employees", employeeHandler.Create)
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/employees/{id}", employeeHandler.Get)
@@ -53,6 +54,7 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 		api.With(appmiddleware.RequireRole("admin")).Put("/org-units/{id}", orgHandler.Update)
 		api.With(appmiddleware.RequireRole("admin")).Delete("/org-units/{id}", orgHandler.Delete)
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager")).Get("/org-units/{id}/members", orgHandler.Members)
+		api.With(appmiddleware.RequireRole("admin")).Post("/org-units/{id}/assignments", orgHandler.Assign)
 
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/shift-patterns", shiftHandler.ListPatterns)
 		api.With(appmiddleware.RequireRole("admin")).Post("/shift-patterns", shiftHandler.CreatePattern)
@@ -94,7 +96,7 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 		api.With(appmiddleware.RequireRole("hr", "admin")).Put("/payroll/items/{id}/override", payrollHandler.Override)
 		api.With(appmiddleware.RequireRole("employee", "hr", "admin")).Get("/reports/payslip/{employeeId}/{periodId}", reportHandler.Payslip)
 		api.With(appmiddleware.RequireRole("hr", "admin")).Get("/reports/payslips/{periodId}", reportHandler.Payslips)
-		api.With(appmiddleware.RequireRole("hr", "admin")).Get("/reports/payroll-summary", reportHandler.PayrollSummary)
+		api.With(appmiddleware.RequireRole("hr", "admin", "manager")).Get("/reports/payroll-summary", reportHandler.PayrollSummary)
 		api.With(appmiddleware.RequireRole("hr", "admin")).Get("/reports/payroll-comparison", reportHandler.PayrollComparison)
 		api.With(appmiddleware.RequireRole("hr", "admin")).Get("/reports/export/{type}", reportHandler.Export)
 

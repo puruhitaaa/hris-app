@@ -34,6 +34,20 @@ func (h *EmployeeHandler) List(w http.ResponseWriter, r *http.Request) {
 	_ = total // The contract returns the employee array directly.
 }
 
+func (h *EmployeeHandler) Me(w http.ResponseWriter, r *http.Request) {
+	emp, err := h.users.EmployeeID(r.Context(), getUserID(r))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "employee profile not found")
+		return
+	}
+	employee, err := h.employees.FindByID(r.Context(), emp)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "employee not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, employee)
+}
+
 func (h *EmployeeHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var e model.Employee
 	if err := json.NewDecoder(r.Body).Decode(&e); err != nil || e.FirstName == "" || e.LastName == "" || e.Email == "" || e.HireDate == "" {
