@@ -10,7 +10,10 @@ import (
 
 type contextKey int
 
-const UserIDKey contextKey = iota
+const (
+	UserIDKey contextKey = iota
+	RoleKey
+)
 
 func JWT(secret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -26,7 +29,9 @@ func JWT(secret string) func(http.Handler) http.Handler {
 				http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserIDKey, claims.UserID)))
+			ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
+			ctx = context.WithValue(ctx, RoleKey, claims.Role)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
@@ -34,4 +39,9 @@ func JWT(secret string) func(http.Handler) http.Handler {
 func UserID(ctx context.Context) (string, bool) {
 	id, ok := ctx.Value(UserIDKey).(string)
 	return id, ok
+}
+
+func UserRole(ctx context.Context) (string, bool) {
+	role, ok := ctx.Value(RoleKey).(string)
+	return role, ok
 }

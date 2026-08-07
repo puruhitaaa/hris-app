@@ -51,10 +51,19 @@ func main() {
 
 	users := repository.NewUserRepository(pool)
 	refreshTokens := repository.NewRefreshTokenRepository(pool)
+	employees := repository.NewEmployeeRepository(pool)
+	orgs := repository.NewOrgUnitRepository(pool)
+	shifts := repository.NewShiftRepository(pool)
+	competencies := repository.NewCompetencyRepository(pool)
+	leaves := repository.NewLeaveRepository(pool)
+	attendance := repository.NewAttendanceRepository(pool)
+	movements := repository.NewMovementRepository(pool)
+	payroll := repository.NewPayrollRepository(pool)
+	audits := repository.NewAuditRepository(pool)
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      server.New(users, refreshTokens, cfg.JWTSecret, cfg.AccessTokenExpiry, cfg.RefreshTokenExpiry),
+		Handler:      server.New(users, refreshTokens, employees, orgs, shifts, competencies, leaves, attendance, movements, payroll, audits, cfg.JWTSecret, cfg.AccessTokenExpiry, cfg.RefreshTokenExpiry),
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,

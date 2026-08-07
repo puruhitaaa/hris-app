@@ -1,0 +1,140 @@
+package handler
+
+import (
+	"encoding/json"
+	"github.com/go-chi/chi/v5"
+	"github.com/hris-app/api/internal/model"
+	"github.com/hris-app/api/internal/repository"
+	"net/http"
+	"time"
+)
+
+type ShiftHandler struct {
+	shifts *repository.ShiftRepository
+	users  *repository.UserRepository
+	audit  *repository.AuditRepository
+}
+
+func NewShiftHandler(s *repository.ShiftRepository, u *repository.UserRepository, a *repository.AuditRepository) *ShiftHandler {
+	return &ShiftHandler{shifts: s, users: u, audit: a}
+}
+func (h *ShiftHandler) ListPatterns(w http.ResponseWriter, r *http.Request) {
+	v, e := h.shifts.ListPatterns(r.Context())
+	if e != nil {
+		writeError(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (h *ShiftHandler) CreatePattern(w http.ResponseWriter, r *http.Request) {
+	var v struct {
+		Name   string `json:"name"`
+		Start  string `json:"start_time"`
+		End    string `json:"end_time"`
+		Active bool   `json:"is_active"`
+	}
+	if json.NewDecoder(r.Body).Decode(&v) != nil || v.Name == "" {
+		writeError(w, 400, "invalid pattern")
+		return
+	}
+	st, e := time.Parse("15:04", v.Start)
+	if e != nil {
+		writeError(w, 400, "invalid start_time")
+		return
+	}
+	et, e := time.Parse("15:04", v.End)
+	if e != nil {
+		writeError(w, 400, "invalid end_time")
+		return
+	}
+	out, e := h.shifts.CreatePattern(r.Context(), model.ShiftPattern{Name: v.Name, StartTime: st, EndTime: et, IsActive: v.Active})
+	if e != nil {
+		writeError(w, 400, "could not create pattern")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "create", "shift_pattern", out.ID, nil, map[string]any{"name": out.Name})
+	writeJSON(w, 201, out)
+}
+func (h *ShiftHandler) UpdatePattern(w http.ResponseWriter, r *http.Request) {
+	var v model.ShiftPattern
+	if json.NewDecoder(r.Body).Decode(&v) != nil {
+		writeError(w, 400, "invalid pattern")
+		return
+	}
+	out, e := h.shifts.UpdatePattern(r.Context(), chi.URLParam(r, "id"), v)
+	if e != nil {
+		writeError(w, 404, "pattern not found")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "update", "shift_pattern", out.ID, nil, nil)
+	writeJSON(w, 200, out)
+}
+func (h *ShiftHandler) GetAssignment(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !h.selfOrStaff(r, id) {
+		writeError(w, 403, "forbidden")
+		return
+	}
+	v, e := h.shifts.GetAssignment(r.Context(), id)
+	if e != nil {
+		writeError(w, 404, "assignment not found")
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (h *ShiftHandler) Assign(w http.ResponseWriter, r *http.Request) {
+	var v model.EmployeeShiftAssignment
+	if json.NewDecoder(r.Body).Decode(&v) != nil {
+		writeError(w, 400, "invalid assignment")
+		return
+	}
+	v.EmployeeID = chi.URLParam(r, "id")
+	if v.EffectiveDate.IsZero() {
+		v.EffectiveDate = time.Now()
+	}
+	out, e := h.shifts.Assign(r.Context(), v)
+	if e != nil {
+		writeError(w, 400, "could not assign shift")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "assign", "employee_shift", out.ID, nil, nil)
+	writeJSON(w, 201, out)
+}
+func (h *ShiftHandler) Roster(w http.ResponseWriter, r *http.Request) {
+	start, _ := time.Parse("2006-01-02", r.URL.Query().Get("start_date"))
+	end, _ := time.Parse("2006-01-02", r.URL.Query().Get("end_date"))
+	if start.IsZero() {
+		start = time.Now()
+	}
+	if end.IsZero() {
+		end = start
+	}
+	v, e := h.shifts.ListRoster(r.Context(), start, end)
+	if e != nil {
+		writeError(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (h *ShiftHandler) UpsertRoster(w http.ResponseWriter, r *http.Request) {
+	var v model.RosterEntry
+	if json.NewDecoder(r.Body).Decode(&v) != nil || v.EmployeeID == "" || v.ShiftPatternID == "" || v.Date.IsZero() {
+		writeError(w, 400, "employee_id, shift_pattern_id and date required")
+		return
+	}
+	out, e := h.shifts.UpsertRoster(r.Context(), v)
+	if e != nil {
+		writeError(w, 400, "could not save roster")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "upsert", "shift_roster", out.ID, nil, nil)
+	writeJSON(w, 200, out)
+}
+func (h *ShiftHandler) selfOrStaff(r *http.Request, employee string) bool {
+	role := getUserRole(r)
+	if role == "admin" || role == "hr" {
+		return true
+	}
+	mine, e := h.users.EmployeeID(r.Context(), getUserID(r))
+	return e == nil && mine == employee
+}

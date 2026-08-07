@@ -1,0 +1,192 @@
+package handler
+
+import (
+	"encoding/json"
+	"github.com/go-chi/chi/v5"
+	"github.com/hris-app/api/internal/model"
+	"github.com/hris-app/api/internal/repository"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+type LeaveHandler struct {
+	repo  *repository.LeaveRepository
+	users *repository.UserRepository
+	audit *repository.AuditRepository
+}
+
+func NewLeaveHandler(r *repository.LeaveRepository, u *repository.UserRepository, a *repository.AuditRepository) *LeaveHandler {
+	return &LeaveHandler{repo: r, users: u, audit: a}
+}
+func (h *LeaveHandler) Types(w http.ResponseWriter, r *http.Request) {
+	v, e := h.repo.ListTypes(r.Context())
+	if e != nil {
+		writeError(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (h *LeaveHandler) CreateType(w http.ResponseWriter, r *http.Request) {
+	var v model.LeaveType
+	if json.NewDecoder(r.Body).Decode(&v) != nil || v.Name == "" || v.Code == "" {
+		writeError(w, 400, "name and code required")
+		return
+	}
+	o, e := h.repo.CreateType(r.Context(), v)
+	if e != nil {
+		writeError(w, 400, "could not create leave type")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "create", "leave_type", o.ID, nil, nil)
+	writeJSON(w, 201, o)
+}
+func (h *LeaveHandler) UpdateType(w http.ResponseWriter, r *http.Request) {
+	var v model.LeaveType
+	if json.NewDecoder(r.Body).Decode(&v) != nil {
+		writeError(w, 400, "invalid leave type")
+		return
+	}
+	o, e := h.repo.UpdateType(r.Context(), chi.URLParam(r, "id"), v)
+	if e != nil {
+		writeError(w, 404, "leave type not found")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "update", "leave_type", o.ID, nil, nil)
+	writeJSON(w, 200, o)
+}
+func (h *LeaveHandler) Balance(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !h.selfOrStaff(r, id) {
+		writeError(w, 403, "forbidden")
+		return
+	}
+	year := time.Now().Year()
+	if y := r.URL.Query().Get("year"); y != "" {
+		if _, e := time.Parse("2006", y); e == nil {
+			year, _ = strconv.Atoi(y)
+		}
+	}
+	v, e := h.repo.Balances(r.Context(), id, year)
+	if e != nil {
+		writeError(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (h *LeaveHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		LeaveTypeID string  `json:"leave_type_id"`
+		Start       string  `json:"start_date"`
+		End         string  `json:"end_date"`
+		Reason      *string `json:"reason"`
+	}
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.LeaveTypeID == "" {
+		writeError(w, 400, "leave_type_id required")
+		return
+	}
+	employee, e := h.users.EmployeeID(r.Context(), getUserID(r))
+	if e != nil {
+		writeError(w, 400, "employee profile not found")
+		return
+	}
+	start, e := time.Parse("2006-01-02", req.Start)
+	if e != nil {
+		writeError(w, 400, "invalid start_date")
+		return
+	}
+	end, e := time.Parse("2006-01-02", req.End)
+	if e != nil || end.Before(start) {
+		writeError(w, 400, "invalid end_date")
+		return
+	}
+	days := end.Sub(start).Hours()/24 + 1
+	ok, e := h.repo.HasBalance(r.Context(), employee, req.LeaveTypeID, start.Year(), days)
+	if e != nil {
+		writeError(w, 500, "internal error")
+		return
+	}
+	if !ok {
+		writeError(w, 400, "insufficient leave balance")
+		return
+	}
+	o, e := h.repo.CreateRequest(r.Context(), model.LeaveRequest{EmployeeID: employee, LeaveTypeID: req.LeaveTypeID, StartDate: start, EndDate: end, Days: days, Reason: req.Reason})
+	if e != nil {
+		writeError(w, 400, "could not submit request")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "create", "leave_request", o.ID, nil, nil)
+	writeJSON(w, 201, o)
+}
+func (h *LeaveHandler) Requests(w http.ResponseWriter, r *http.Request) {
+	employee := ""
+	role := getUserRole(r)
+	if role == "employee" {
+		employee, _ = h.users.EmployeeID(r.Context(), getUserID(r))
+	} else if role == "manager" && r.URL.Query().Get("employee_id") == "" {
+		employee = ""
+	}
+	if q := r.URL.Query().Get("employee_id"); q != "" && (role == "admin" || role == "hr") {
+		employee = q
+	}
+	v, e := h.repo.ListRequests(r.Context(), r.URL.Query().Get("status"), employee)
+	if e != nil {
+		writeError(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (h *LeaveHandler) Approve(w http.ResponseWriter, r *http.Request) {
+	employee, e := h.users.EmployeeID(r.Context(), getUserID(r))
+	if e != nil {
+		writeError(w, 400, "employee profile not found")
+		return
+	}
+	o, e := h.repo.Approve(r.Context(), chi.URLParam(r, "id"), employee)
+	if e != nil {
+		writeError(w, 400, "could not approve request")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "approve", "leave_request", o.ID, nil, nil)
+	writeJSON(w, 200, o)
+}
+func (h *LeaveHandler) Reject(w http.ResponseWriter, r *http.Request) {
+	var v struct {
+		Reason string `json:"rejection_reason"`
+	}
+	json.NewDecoder(r.Body).Decode(&v)
+	o, e := h.repo.Reject(r.Context(), chi.URLParam(r, "id"), v.Reason)
+	if e != nil {
+		writeError(w, 400, "could not reject request")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "reject", "leave_request", o.ID, nil, nil)
+	writeJSON(w, 200, o)
+}
+func (h *LeaveHandler) Cancel(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	o, e := h.repo.FindRequest(r.Context(), id)
+	if e != nil {
+		writeError(w, 404, "request not found")
+		return
+	}
+	employee, _ := h.users.EmployeeID(r.Context(), getUserID(r))
+	if getUserRole(r) != "admin" && o.EmployeeID != employee {
+		writeError(w, 403, "forbidden")
+		return
+	}
+	out, e := h.repo.Cancel(r.Context(), id)
+	if e != nil {
+		writeError(w, 400, "could not cancel request")
+		return
+	}
+	h.audit.Log(r.Context(), getUserID(r), "cancel", "leave_request", out.ID, nil, nil)
+	writeJSON(w, 200, out)
+}
+func (h *LeaveHandler) selfOrStaff(r *http.Request, id string) bool {
+	if getUserRole(r) == "admin" || getUserRole(r) == "hr" {
+		return true
+	}
+	mine, e := h.users.EmployeeID(r.Context(), getUserID(r))
+	return e == nil && mine == id
+}

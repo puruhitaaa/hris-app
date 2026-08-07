@@ -9,21 +9,23 @@ import (
 
 type Claims struct {
 	UserID string `json:"uid"`
+	Role   string `json:"role"`
 	jwt.RegisteredClaims
 }
 
-func GenerateAccessToken(userID, secret string, expiry time.Duration) (string, error) {
-	return sign(userID, secret, expiry)
+func GenerateAccessToken(userID, role, secret string, expiry time.Duration) (string, error) {
+	return sign(userID, role, secret, expiry)
 }
 
 func GenerateRefreshToken(userID, secret string, expiry time.Duration) (string, error) {
-	return sign(userID, secret, expiry)
+	return sign(userID, "", secret, expiry)
 }
 
-func sign(userID, secret string, ttl time.Duration) (string, error) {
+func sign(userID, role, secret string, ttl time.Duration) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		UserID: userID,
+		Role:   role,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			IssuedAt:  jwt.NewNumericDate(now),

@@ -14,11 +14,11 @@ import (
 )
 
 type AuthHandler struct {
-	users          *repository.UserRepository
-	refreshTokens  *repository.RefreshTokenRepository
-	secret         string
-	accessExpiry   time.Duration
-	refreshExpiry  time.Duration
+	users         *repository.UserRepository
+	refreshTokens *repository.RefreshTokenRepository
+	secret        string
+	accessExpiry  time.Duration
+	refreshExpiry time.Duration
 }
 
 func NewAuthHandler(users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, secret string, accessExpiry, refreshExpiry time.Duration) *AuthHandler {
@@ -31,22 +31,28 @@ type credentialsRequest struct {
 }
 
 type tokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token,omitempty"`
+	AccessToken  string     `json:"access_token"`
+	RefreshToken string     `json:"refresh_token,omitempty"`
+	User         *tokenUser `json:"user,omitempty"`
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+type tokenUser struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Role  string `json:"role"`
 }
 
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
-}
-
-func (h *AuthHandler) issueTokens(w http.ResponseWriter, r *http.Request, userID string, status int) {
-	access, err := auth.GenerateAccessToken(userID, h.secret, h.accessExpiry)
+func (h *AuthHandler) issueTokens(w http.ResponseWriter, r *http.Request, userID, email, role string, status int) {
+	if role == "" {
+		var err error
+		role, err = h.users.GetRole(r.Context(), userID)
+		if err != nil {
+			slog.Error("get user role", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	}
+	access, err := auth.GenerateAccessToken(userID, role, h.secret, h.accessExpiry)
 	if err != nil {
 		slog.Error("generate access token", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -63,7 +69,11 @@ func (h *AuthHandler) issueTokens(w http.ResponseWriter, r *http.Request, userID
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, status, tokenResponse{AccessToken: access, RefreshToken: refresh})
+	writeJSON(w, status, tokenResponse{
+		AccessToken:  access,
+		RefreshToken: refresh,
+		User:         &tokenUser{ID: userID, Email: email, Role: role},
+	})
 }
 
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
@@ -79,13 +89,13 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	user, err := h.users.Create(r.Context(), req.Email, hash)
+	user, err := h.users.CreateWithRole(r.Context(), req.Email, hash, "employee")
 	if err != nil {
 		// ponytail: treat all create errors as conflict-ish 400; check pg unique-violation code 23505 for precise 409 when needed.
 		writeError(w, http.StatusBadRequest, "could not create user")
 		return
 	}
-	h.issueTokens(w, r, user.ID, http.StatusCreated)
+	h.issueTokens(w, r, user.ID, user.Email, user.Role, http.StatusCreated)
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +117,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	h.issueTokens(w, r, user.ID, http.StatusOK)
+	if !user.IsActive {
+		writeError(w, http.StatusForbidden, "account deactivated")
+		return
+	}
+	h.issueTokens(w, r, user.ID, user.Email, user.Role, http.StatusOK)
 }
 
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +146,23 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	h.issueTokens(w, r, claims.UserID, http.StatusOK)
+	user, err := h.users.FindByID(r.Context(), claims.UserID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusUnauthorized, "invalid or expired refresh token")
+			return
+		}
+		slog.Error("find user", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	role, err := h.users.GetRole(r.Context(), user.ID)
+	if err != nil {
+		slog.Error("get user role", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	h.issueTokens(w, r, user.ID, user.Email, role, http.StatusOK)
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
