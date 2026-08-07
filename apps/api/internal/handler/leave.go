@@ -74,6 +74,25 @@ func (h *LeaveHandler) Balance(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, v)
 }
+func (h *LeaveHandler) SetBalance(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		LeaveTypeID string  `json:"leave_type_id"`
+		Year        int     `json:"year"`
+		Balance     float64 `json:"balance"`
+	}
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.LeaveTypeID == "" || req.Balance < 0 {
+		writeError(w, 400, "leave_type_id and a non-negative balance are required")
+		return
+	}
+	if req.Year == 0 {
+		req.Year = time.Now().Year()
+	}
+	if e := h.repo.SetBalance(r.Context(), chi.URLParam(r, "id"), req.LeaveTypeID, req.Year, req.Balance); e != nil {
+		writeError(w, 400, "could not set leave balance")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
 func (h *LeaveHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		LeaveTypeID string  `json:"leave_type_id"`

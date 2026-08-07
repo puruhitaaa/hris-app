@@ -50,6 +50,11 @@ lerna-debug.log*
 coverage
 .nyc_output
 
+# Playwright
+apps/web/e2e/results/
+apps/web/e2e/report/
+apps/web/e2e/.auth/
+
 # Misc
 *.tgz
 .cache

@@ -60,6 +60,17 @@ func (r *UserRepository) GetRole(ctx context.Context, userID string) (string, er
 	return role, err
 }
 
+func (r *UserRepository) HasAdmin(ctx context.Context) (bool, error) {
+	var count int
+	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&count)
+	return count > 0, err
+}
+
+func (r *UserRepository) SetRole(ctx context.Context, id, role string) error {
+	_, err := r.pool.Exec(ctx, `UPDATE users SET role = $1 WHERE id = $2`, role, id)
+	return err
+}
+
 func (r *UserRepository) List(ctx context.Context) ([]model.AppUser, error) {
 	rows, err := r.pool.Query(ctx, `SELECT u.id,COALESCE(e.first_name||' '||e.last_name,''),u.email,u.role,u.is_active FROM users u LEFT JOIN employees e ON e.user_id=u.id ORDER BY u.email`)
 	if err != nil {

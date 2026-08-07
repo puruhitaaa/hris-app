@@ -5,7 +5,10 @@
   "scripts": {
     "build": "vite build",
     "serve": "vite preview",
-    "dev": "vite dev"
+    "dev": "vite dev",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:report": "playwright show-report e2e/results"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
@@ -22,7 +25,6 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dotenv": "catalog:",
-
     "next-themes": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
@@ -35,6 +37,7 @@
   },
   "devDependencies": {
     "@hris-app/config": "workspace:*",
+    "@playwright/test": "^1.62.1",
     "@tanstack/react-router-devtools": "^1.167.0",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.2",

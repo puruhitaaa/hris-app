@@ -23,6 +23,7 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 
 	authHandler := handler.NewAuthHandler(users, refreshTokens, jwtSecret, accessExpiry, refreshExpiry)
 	r.Post("/auth/register", authHandler.Register)
+	r.Post("/auth/bootstrap", authHandler.Bootstrap)
 	r.Post("/auth/login", authHandler.Login)
 	r.Post("/auth/refresh", authHandler.Refresh)
 	r.Post("/auth/logout", authHandler.Logout)
@@ -73,6 +74,7 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 		api.With(appmiddleware.RequireRole("admin")).Post("/leave-types", leaveHandler.CreateType)
 		api.With(appmiddleware.RequireRole("admin")).Put("/leave-types/{id}", leaveHandler.UpdateType)
 		api.With(appmiddleware.RequireRole("admin", "hr", "employee")).Get("/employees/{id}/leave-balance", leaveHandler.Balance)
+		api.With(appmiddleware.RequireRole("admin")).Post("/employees/{id}/leave-balance", leaveHandler.SetBalance)
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Post("/leave-requests", leaveHandler.CreateRequest)
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/leave-requests", leaveHandler.Requests)
 		api.With(appmiddleware.RequireRole("admin", "manager")).Put("/leave-requests/{id}/approve", leaveHandler.Approve)

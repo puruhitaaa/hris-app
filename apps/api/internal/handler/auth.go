@@ -98,6 +98,54 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	h.issueTokens(w, r, user.ID, user.Email, user.Role, http.StatusCreated)
 }
 
+func (h *AuthHandler) Bootstrap(w http.ResponseWriter, r *http.Request) {
+	var req credentialsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Password == "" {
+		writeError(w, http.StatusBadRequest, "email and password required")
+		return
+	}
+
+	hasAdmin, err := h.users.HasAdmin(r.Context())
+	if err != nil {
+		slog.Error("check admin user", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if hasAdmin {
+		writeError(w, http.StatusForbidden, "admin already exists")
+		return
+	}
+
+	user, err := h.users.FindByEmail(r.Context(), req.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		hash, hashErr := auth.HashPassword(req.Password)
+		if hashErr != nil {
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		user, err = h.users.CreateWithRole(r.Context(), req.Email, hash, "employee")
+	} else if err == nil {
+		if !user.IsActive || !auth.CheckPassword(req.Password, user.PasswordHash) {
+			writeError(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+	} else {
+		slog.Error("find bootstrap user", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not create user")
+		return
+	}
+	if err := h.users.SetRole(r.Context(), user.ID, "admin"); err != nil {
+		slog.Error("promote bootstrap user", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	h.issueTokens(w, r, user.ID, user.Email, "admin", http.StatusOK)
+}
+
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req credentialsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Password == "" {

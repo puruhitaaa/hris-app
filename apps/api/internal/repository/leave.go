@@ -51,6 +51,10 @@ func (r *LeaveRepository) Balances(ctx context.Context, employee string, year in
 	}
 	return o, rows.Err()
 }
+func (r *LeaveRepository) SetBalance(ctx context.Context, employee, leaveType string, year int, balance float64) error {
+	_, e := r.pool.Exec(ctx, `INSERT INTO employee_leave_balances(employee_id,leave_type_id,year,balance,used) VALUES($1,$2,$3,$4,0) ON CONFLICT(employee_id,leave_type_id,year) DO UPDATE SET balance=EXCLUDED.balance,used=0`, employee, leaveType, year, balance)
+	return e
+}
 func (r *LeaveRepository) CreateRequest(ctx context.Context, v model.LeaveRequest) (*model.LeaveRequest, error) {
 	var o model.LeaveRequest
 	e := r.pool.QueryRow(ctx, `INSERT INTO leave_requests(employee_id,leave_type_id,start_date,end_date,days,reason) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,employee_id,leave_type_id,start_date,end_date,days,reason,status,created_at,updated_at`, v.EmployeeID, v.LeaveTypeID, v.StartDate, v.EndDate, v.Days, v.Reason).Scan(&o.ID, &o.EmployeeID, &o.LeaveTypeID, &o.StartDate, &o.EndDate, &o.Days, &o.Reason, &o.Status, &o.CreatedAt, &o.UpdatedAt)

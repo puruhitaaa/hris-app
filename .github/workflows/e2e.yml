@@ -1,0 +1,64 @@
+name: E2E Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Install dependencies
+        run: pnpm install
+      - name: Start PostgreSQL
+        run: docker compose up -d db
+      - name: Wait for database
+        run: |
+          for i in $(seq 1 30); do
+            docker compose exec -T db pg_isready -U postgres && break
+            sleep 2
+          done
+      - name: Start API
+        run: cd apps/api && go run . &
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_USER: postgres
+          DB_PASSWORD: postgres
+          DB_NAME: hris
+          JWT_SECRET: test-secret-for-ci
+          ACCESS_TOKEN_EXPIRY: 24h
+          REFRESH_TOKEN_EXPIRY: 168h
+      - name: Wait for API
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8080/health && break
+            sleep 2
+          done
+      - name: Install Playwright browsers
+        run: cd apps/web && pnpm exec playwright install chromium
+      - name: Run E2E tests
+        run: cd apps/web && pnpm test:e2e
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/e2e/report
