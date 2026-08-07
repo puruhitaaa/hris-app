@@ -73,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (email: string, password: string) => {
       setIsLoading(true);
       try {
-        const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+        const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:8080";
         const res = await fetch(`${apiUrl}/auth/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -115,7 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!tokens) return null;
 
     try {
-      const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
+      const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:8080";
       const res = await fetch(`${apiUrl}/auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
