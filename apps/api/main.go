@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hris-app/api/internal/config"
+	"github.com/hris-app/api/internal/migrate"
 	"github.com/hris-app/api/internal/repository"
 	"github.com/hris-app/api/internal/server"
 )
@@ -37,6 +38,16 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+
+	if err := pool.Ping(context.Background()); err != nil {
+		slog.Error("ping database", "err", err)
+		os.Exit(1)
+	}
+
+	if err := migrate.Run(cfg.DatabaseURL); err != nil {
+		slog.Error("run migrations", "err", err)
+		os.Exit(1)
+	}
 
 	users := repository.NewUserRepository(pool)
 	refreshTokens := repository.NewRefreshTokenRepository(pool)
