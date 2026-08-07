@@ -16,6 +16,13 @@
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "build:api": {
+      "cache": false
+    },
+    "dev:api": {
+      "cache": false,
+      "persistent": true
     }
   }
 }

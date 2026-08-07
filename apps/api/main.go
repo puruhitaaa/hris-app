@@ -1,0 +1,76 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/hris-app/api/internal/config"
+	"github.com/hris-app/api/internal/repository"
+	"github.com/hris-app/api/internal/server"
+)
+
+func main() {
+	// ponytail: subcommand mode for docker healthcheck; add when CLI flags are needed.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		cfg := config.Load()
+		resp, err := http.Get("http://localhost:" + cfg.Port + "/health")
+		if err != nil || resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		os.Exit(0)
+	}
+
+	cfg := config.Load()
+
+	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		slog.Error("connect database", "err", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	users := repository.NewUserRepository(pool)
+	refreshTokens := repository.NewRefreshTokenRepository(pool)
+
+	srv := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      server.New(users, refreshTokens, cfg.JWTSecret, cfg.AccessTokenExpiry, cfg.RefreshTokenExpiry),
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("server listening", "addr", srv.Addr)
+		errCh <- srv.ListenAndServe()
+	}()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	select {
+	case <-ctx.Done():
+		slog.Info("shutting down")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			slog.Error("shutdown error", "err", err)
+			os.Exit(1)
+		}
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("server error", "err", err)
+			os.Exit(1)
+		}
+	}
+}

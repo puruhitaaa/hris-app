@@ -1,0 +1,151 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/hris-app/api/internal/auth"
+	"github.com/hris-app/api/internal/repository"
+)
+
+type AuthHandler struct {
+	users          *repository.UserRepository
+	refreshTokens  *repository.RefreshTokenRepository
+	secret         string
+	accessExpiry   time.Duration
+	refreshExpiry  time.Duration
+}
+
+func NewAuthHandler(users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, secret string, accessExpiry, refreshExpiry time.Duration) *AuthHandler {
+	return &AuthHandler{users: users, refreshTokens: refreshTokens, secret: secret, accessExpiry: accessExpiry, refreshExpiry: refreshExpiry}
+}
+
+type credentialsRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type tokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (h *AuthHandler) issueTokens(w http.ResponseWriter, r *http.Request, userID string, status int) {
+	access, err := auth.GenerateAccessToken(userID, h.secret, h.accessExpiry)
+	if err != nil {
+		slog.Error("generate access token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	refresh, err := auth.GenerateRefreshToken(userID, h.secret, h.refreshExpiry)
+	if err != nil {
+		slog.Error("generate refresh token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if err := h.refreshTokens.Create(r.Context(), userID, refresh, time.Now().Add(h.refreshExpiry)); err != nil {
+		slog.Error("store refresh token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, status, tokenResponse{AccessToken: access, RefreshToken: refresh})
+}
+
+func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
+	var req credentialsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Password == "" {
+		writeError(w, http.StatusBadRequest, "email and password required")
+		return
+	}
+	// ponytail: no password max-length check; bcrypt truncates at 72 bytes. Add when threat model warrants it.
+	// ponytail: no email format validation; add when user-facing error messages needed.
+	hash, err := auth.HashPassword(req.Password)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	user, err := h.users.Create(r.Context(), req.Email, hash)
+	if err != nil {
+		// ponytail: treat all create errors as conflict-ish 400; check pg unique-violation code 23505 for precise 409 when needed.
+		writeError(w, http.StatusBadRequest, "could not create user")
+		return
+	}
+	h.issueTokens(w, r, user.ID, http.StatusCreated)
+}
+
+func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	var req credentialsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Password == "" {
+		writeError(w, http.StatusBadRequest, "email and password required")
+		return
+	}
+	user, err := h.users.FindByEmail(r.Context(), req.Email)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !auth.CheckPassword(req.Password, user.PasswordHash) {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	h.issueTokens(w, r, user.ID, http.StatusOK)
+}
+
+func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+		writeError(w, http.StatusBadRequest, "refresh_token required")
+		return
+	}
+	claims, err := auth.ValidateToken(req.RefreshToken, h.secret)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or expired refresh token")
+		return
+	}
+	if _, err := h.refreshTokens.FindUserIDByToken(r.Context(), req.RefreshToken); err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid or expired refresh token")
+		return
+	}
+	if err := h.refreshTokens.Delete(r.Context(), req.RefreshToken); err != nil {
+		slog.Error("delete old refresh token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	h.issueTokens(w, r, claims.UserID, http.StatusOK)
+}
+
+func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+		writeError(w, http.StatusBadRequest, "refresh_token required")
+		return
+	}
+	if err := h.refreshTokens.Delete(r.Context(), req.RefreshToken); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
