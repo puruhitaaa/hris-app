@@ -173,4 +173,4 @@ The e2e suite seeds test data (4 users, one per role) and saves auth storage sta
 
 ## License
 
-Private — not for distribution.
+This project is licensed under the [MIT License](LICENSE).
