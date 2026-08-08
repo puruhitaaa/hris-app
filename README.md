@@ -6,7 +6,7 @@ A full-stack Human Resource Information System built with a Go API, React fronte
 
 ![Dashboard Preview](docs/images/dashboard.png)
 
-[**Browse All Screenshots**](https://github.com/YOUR_USERNAME/hris-app/tree/main/docs/images)
+[**Browse All Screenshots**](https://github.com/puruhitaaa/hris-app/tree/main/docs/images)
 
 </div>
 
