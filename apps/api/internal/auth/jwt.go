@@ -10,28 +10,37 @@ import (
 )
 
 type Claims struct {
-	UserID string `json:"uid"`
-	Role   string `json:"role"`
+	UserID       string `json:"uid"`
+	Role         string `json:"role"`
+	TokenVersion int    `json:"token_version"`
 	jwt.RegisteredClaims
 }
 
-func GenerateAccessToken(userID, role, secret string, expiry time.Duration) (string, error) {
-	return sign(userID, role, secret, expiry)
+func GenerateAccessToken(userID, role, secret string, expiry time.Duration, tokenVersion ...int) (string, error) {
+	return sign(userID, role, secret, expiry, tokenVersionValue(tokenVersion))
 }
 
-func GenerateRefreshToken(userID, secret string, expiry time.Duration) (string, error) {
-	return sign(userID, "", secret, expiry)
+func GenerateRefreshToken(userID, secret string, expiry time.Duration, tokenVersion ...int) (string, error) {
+	return sign(userID, "", secret, expiry, tokenVersionValue(tokenVersion))
 }
 
-func sign(userID, role, secret string, ttl time.Duration) (string, error) {
+func tokenVersionValue(tokenVersion []int) int {
+	if len(tokenVersion) > 0 {
+		return tokenVersion[0]
+	}
+	return 0
+}
+
+func sign(userID, role, secret string, ttl time.Duration, tokenVersion int) (string, error) {
 	now := time.Now()
 	jti, err := generateJTI()
 	if err != nil {
 		return "", err
 	}
 	claims := Claims{
-		UserID: userID,
-		Role:   role,
+		UserID:       userID,
+		Role:         role,
+		TokenVersion: tokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        jti,
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),

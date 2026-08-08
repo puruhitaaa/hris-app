@@ -48,7 +48,7 @@ func (h *MovementHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not create movement")
 		return
 	}
-	_ = h.audit.Log(r.Context(), getUserID(r), "create", "employee_movement", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "create", "employee_movement", v.ID, getUserID(r), auditIP(r), nil, v, nil)
 	writeJSON(w, http.StatusCreated, v)
 }
 
@@ -89,6 +89,6 @@ func (h *MovementHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not approve movement")
 		return
 	}
-	_ = h.audit.Log(r.Context(), getUserID(r), "approve", "employee_movement", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "approve", "employee_movement", v.ID, getUserID(r), auditIP(r), map[string]any{"status": "pending"}, v, nil)
 	writeJSON(w, http.StatusOK, v)
 }

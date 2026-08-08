@@ -17,11 +17,12 @@ import (
 type AttendanceHandler struct {
 	attendance *repository.AttendanceRepository
 	users      *repository.UserRepository
+	org        *repository.OrgUnitRepository
 	audit      *repository.AuditRepository
 }
 
-func NewAttendanceHandler(attendance *repository.AttendanceRepository, users *repository.UserRepository, audit *repository.AuditRepository) *AttendanceHandler {
-	return &AttendanceHandler{attendance: attendance, users: users, audit: audit}
+func NewAttendanceHandler(attendance *repository.AttendanceRepository, users *repository.UserRepository, org *repository.OrgUnitRepository, audit *repository.AuditRepository) *AttendanceHandler {
+	return &AttendanceHandler{attendance: attendance, users: users, org: org, audit: audit}
 }
 
 func (h *AttendanceHandler) ClockIn(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +42,7 @@ func (h *AttendanceHandler) ClockIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "already clocked in today")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "clock_in", "attendance_record", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "clock_in", "attendance_record", v.ID, getUserID(r), auditIP(r), nil, v, nil)
 	writeJSON(w, http.StatusCreated, v)
 }
 
@@ -59,7 +60,7 @@ func (h *AttendanceHandler) ClockOut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not clock out")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "clock_out", "attendance_record", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "clock_out", "attendance_record", v.ID, getUserID(r), auditIP(r), nil, v, nil)
 	writeJSON(w, http.StatusOK, v)
 }
 
@@ -83,8 +84,20 @@ func (h *AttendanceHandler) Team(w http.ResponseWriter, r *http.Request) {
 	if !validRange(w, r) {
 		return
 	}
-	// ponytail: managers currently receive all attendance; add org-unit membership when team scoping is introduced.
-	v, err := h.attendance.ListTeam(r.Context(), nil, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	var employeeIDs []string
+	if getUserRole(r) == "manager" {
+		manager, ok := h.employeeID(w, r)
+		if !ok {
+			return
+		}
+		var err error
+		employeeIDs, err = h.org.ManagedEmployeeIDs(r.Context(), manager)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not determine team")
+			return
+		}
+	}
+	v, err := h.attendance.ListTeam(r.Context(), employeeIDs, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not list team attendance")
 		return
@@ -125,6 +138,14 @@ func (h *AttendanceHandler) SubmitCorrection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid requested clock time")
 		return
 	}
+	if req.RequestedClockIn != nil && *req.RequestedClockIn != "" && req.RequestedClockOut != nil && *req.RequestedClockOut != "" {
+		clockIn, _ := time.Parse(time.RFC3339, *req.RequestedClockIn)
+		clockOut, _ := time.Parse(time.RFC3339, *req.RequestedClockOut)
+		if clockOut.Before(clockIn) {
+			writeError(w, http.StatusBadRequest, "clock_out must be after clock_in")
+			return
+		}
+	}
 	v, err := h.attendance.CreateCorrection(r.Context(), &model.AttendanceCorrection{
 		AttendanceRecordID: req.AttendanceRecordID,
 		RequestedBy:        employeeID,
@@ -136,7 +157,7 @@ func (h *AttendanceHandler) SubmitCorrection(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "could not submit correction")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "correction_submit", "attendance_correction", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "correction_submit", "attendance_correction", v.ID, getUserID(r), auditIP(r), nil, v, nil)
 	writeJSON(w, http.StatusCreated, v)
 }
 
@@ -190,7 +211,7 @@ func (h *AttendanceHandler) reviewCorrection(w http.ResponseWriter, r *http.Requ
 	if approve {
 		action = "correction_approve"
 	}
-	h.audit.Log(r.Context(), getUserID(r), action, "attendance_correction", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, action, "attendance_correction", v.ID, getUserID(r), auditIP(r), nil, v, nil)
 	writeJSON(w, http.StatusOK, v)
 }
 
@@ -218,7 +239,7 @@ func (h *AttendanceHandler) CreateHoliday(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "could not create holiday")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "holiday_create", "company_holiday", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "holiday_create", "company_holiday", v.ID, getUserID(r), auditIP(r), nil, v, nil)
 	writeJSON(w, http.StatusCreated, v)
 }
 

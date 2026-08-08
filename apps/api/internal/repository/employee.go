@@ -112,9 +112,3 @@ func (r *EmployeeRepository) GetHistory(ctx context.Context, employeeID string) 
 	}
 	return history, rows.Err()
 }
-
-func (r *EmployeeRepository) GetUserID(ctx context.Context, employeeID string) (string, error) {
-	var id string
-	err := r.pool.QueryRow(ctx, `SELECT user_id FROM employees WHERE id=$1`, employeeID).Scan(&id)
-	return id, err
-}

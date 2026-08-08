@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,6 +20,14 @@ import (
 )
 
 func main() {
+	level := slog.LevelInfo
+	if os.Getenv("LOG_LEVEL") == "debug" {
+		level = slog.LevelDebug
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: level,
+	})))
+
 	// ponytail: subcommand mode for docker healthcheck; add when CLI flags are needed.
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		cfg := config.Load()
@@ -31,6 +40,7 @@ func main() {
 	}
 
 	cfg := config.Load()
+	slog.Info("server starting", "port", cfg.Port, "env", os.Getenv("APP_ENV"))
 
 	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
 	if err != nil {
@@ -62,11 +72,14 @@ func main() {
 	audits := repository.NewAuditRepository(pool)
 
 	srv := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      server.New(users, refreshTokens, employees, orgs, shifts, competencies, leaves, attendance, movements, payroll, audits, cfg.JWTSecret, cfg.AccessTokenExpiry, cfg.RefreshTokenExpiry),
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              ":" + cfg.Port,
+		Handler:           server.New(pool, users, refreshTokens, employees, orgs, shifts, competencies, leaves, attendance, movements, payroll, audits, cfg.JWTSecret, cfg.AccessTokenExpiry, cfg.RefreshTokenExpiry),
+		ErrorLog:          log.New(os.Stderr, "", 0),
+		ReadTimeout:       15 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20, // 1MB
 	}
 
 	errCh := make(chan error, 1)

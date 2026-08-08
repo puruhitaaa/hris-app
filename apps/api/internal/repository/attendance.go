@@ -80,7 +80,9 @@ func (r *AttendanceRepository) ListMy(ctx context.Context, employeeID, from, to 
 func (r *AttendanceRepository) ListTeam(ctx context.Context, employeeIDs []string, from, to string) ([]model.AttendanceRecord, error) {
 	where := `TRUE`
 	args := []any{from, to}
-	if len(employeeIDs) > 0 {
+	if employeeIDs != nil && len(employeeIDs) == 0 {
+		where = `FALSE`
+	} else if len(employeeIDs) > 0 {
 		placeholders := make([]string, len(employeeIDs))
 		for i, id := range employeeIDs {
 			args = append(args, id)

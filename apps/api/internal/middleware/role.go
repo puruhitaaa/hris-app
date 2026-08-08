@@ -10,7 +10,7 @@ func RequireRole(roles ...string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			role, ok := UserRole(r.Context())
 			if !ok {
-				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				writeMiddlewareError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 			for _, allowed := range roles {
@@ -19,7 +19,7 @@ func RequireRole(roles ...string) func(http.Handler) http.Handler {
 					return
 				}
 			}
-			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+			writeMiddlewareError(w, http.StatusForbidden, "forbidden")
 		})
 	}
 }

@@ -1,4 +1,10 @@
+node_modules
+**/.env*
+**/node_modules
 .git
-bin/
+apps/web
+packages
 *.md
-.env*
+.slim
+.turbo
+bin

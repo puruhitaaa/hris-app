@@ -106,6 +106,51 @@ func (r *OrgUnitRepository) GetMembers(ctx context.Context, orgUnitID string) ([
 	return members, rows.Err()
 }
 
+// ManagedEmployeeIDs returns current employees in org units managed by the
+// manager, including descendants of those units.
+func (r *OrgUnitRepository) ManagedEmployeeIDs(ctx context.Context, managerID string) ([]string, error) {
+	rows, err := r.pool.Query(ctx, `WITH RECURSIVE managed_units AS (
+		SELECT id FROM organizational_units WHERE manager_id=$1
+		UNION ALL
+		SELECT child.id FROM organizational_units child
+		JOIN managed_units parent ON child.parent_id=parent.id
+	)
+	SELECT DISTINCT a.employee_id
+	FROM employee_org_assignments a
+	JOIN managed_units u ON u.id=a.org_unit_id
+	WHERE a.is_current AND a.employee_id<>$1
+	ORDER BY a.employee_id`, managerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (r *OrgUnitRepository) IsManagerOf(ctx context.Context, managerID, employeeID string) (bool, error) {
+	var allowed bool
+	err := r.pool.QueryRow(ctx, `WITH RECURSIVE managed_units AS (
+		SELECT id FROM organizational_units WHERE manager_id=$1
+		UNION ALL
+		SELECT child.id FROM organizational_units child
+		JOIN managed_units parent ON child.parent_id=parent.id
+	)
+	SELECT EXISTS(
+		SELECT 1 FROM employee_org_assignments a
+		JOIN managed_units u ON u.id=a.org_unit_id
+		WHERE a.employee_id=$2 AND a.employee_id<>$1 AND a.is_current
+	)`, managerID, employeeID).Scan(&allowed)
+	return allowed, err
+}
+
 const assignmentSelect = `SELECT a.id, a.employee_id, a.org_unit_id, o.name, a.position,
 	a.is_current, a.effective_date::text, a.end_date::text, a.created_at::text
 	FROM employee_org_assignments a JOIN organizational_units o ON o.id=a.org_unit_id`

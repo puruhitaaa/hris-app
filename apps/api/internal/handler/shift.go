@@ -74,7 +74,7 @@ func (h *ShiftHandler) CreatePattern(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not create pattern")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "create", "shift_pattern", out.ID, nil, map[string]any{"name": out.Name})
+	logAudit(r.Context(), h.audit, "create", "shift_pattern", out.ID, getUserID(r), auditIP(r), nil, map[string]any{"name": out.Name}, nil)
 	writeJSON(w, 201, out)
 }
 func (h *ShiftHandler) UpdatePattern(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +88,7 @@ func (h *ShiftHandler) UpdatePattern(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "pattern not found")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "update", "shift_pattern", out.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "update", "shift_pattern", out.ID, getUserID(r), auditIP(r), nil, out, nil)
 	writeJSON(w, 200, out)
 }
 func (h *ShiftHandler) GetAssignment(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +119,7 @@ func (h *ShiftHandler) Assign(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not assign shift")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "assign", "employee_shift", out.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "assign", "employee_shift", out.ID, getUserID(r), auditIP(r), nil, out, nil)
 	writeJSON(w, 201, out)
 }
 func (h *ShiftHandler) Roster(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +149,7 @@ func (h *ShiftHandler) UpsertRoster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not save roster")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "upsert", "shift_roster", out.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "upsert", "shift_roster", out.ID, getUserID(r), auditIP(r), nil, out, nil)
 	writeJSON(w, 200, out)
 }
 func (h *ShiftHandler) selfOrStaff(r *http.Request, employee string) bool {

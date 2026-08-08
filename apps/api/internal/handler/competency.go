@@ -36,7 +36,7 @@ func (h *CompetencyHandler) CreateCategory(w http.ResponseWriter, r *http.Reques
 		writeError(w, 400, "could not create category")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "create", "competency_category", o.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "create", "competency_category", o.ID, getUserID(r), auditIP(r), nil, o, nil)
 	writeJSON(w, 201, o)
 }
 func (h *CompetencyHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +58,7 @@ func (h *CompetencyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not create competency")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "create", "competency", o.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "create", "competency", o.ID, getUserID(r), auditIP(r), nil, o, nil)
 	writeJSON(w, 201, o)
 }
 func (h *CompetencyHandler) Employee(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +96,7 @@ func (h *CompetencyHandler) Assess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not assess competency")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "assess", "employee_competency", o.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "assess", "employee_competency", o.ID, getUserID(r), auditIP(r), nil, o, nil)
 	writeJSON(w, 200, o)
 }
 func (h *CompetencyHandler) Matrix(w http.ResponseWriter, r *http.Request) {

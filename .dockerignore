@@ -1,5 +1,13 @@
+node_modules
+**/.env*
 **/node_modules
 .git
+apps/web
+packages
+*.md
+.slim
+.turbo
+bin
 
 **/dist
 **/build
@@ -8,21 +16,11 @@
 **/.output
 **/.svelte-kit
 **/.astro
-**/.turbo
-.turbo
-
 **/.wrangler
 **/.alchemy
 **/.expo
 **/.vercel
 *.log
-
 Dockerfile
 **/Dockerfile
 docker-compose.yml
-
-# Secrets stay out of image layers; runtime env comes from compose env_file,
-# build-time public values come from compose build args
-**/.env
-**/.env.*
-!**/.env.example

@@ -1,0 +1,10 @@
+ALTER TABLE leave_requests DROP CONSTRAINT IF EXISTS chk_leave_days_positive;
+ALTER TABLE leave_requests DROP CONSTRAINT IF EXISTS chk_leave_dates_order;
+ALTER TABLE payroll_items DROP CONSTRAINT IF EXISTS chk_payroll_gross_positive;
+ALTER TABLE payroll_items DROP CONSTRAINT IF EXISTS chk_payroll_deductions_positive;
+ALTER TABLE payroll_items DROP CONSTRAINT IF EXISTS chk_payroll_net_positive;
+ALTER TABLE employee_competencies DROP CONSTRAINT IF EXISTS chk_competency_levels;
+ALTER TABLE attendance_records DROP CONSTRAINT IF EXISTS chk_attendance_hours_nonneg;
+DROP TRIGGER IF EXISTS competencies_validate_max_level ON competencies;
+DROP FUNCTION IF EXISTS validate_competency_max_level();
+DROP FUNCTION IF EXISTS employee_competency_level_within_max(UUID, INT);

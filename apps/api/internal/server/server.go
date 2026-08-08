@@ -1,27 +1,34 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hris-app/api/internal/handler"
 	appmiddleware "github.com/hris-app/api/internal/middleware"
 	"github.com/hris-app/api/internal/repository"
 )
 
-func New(users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, employees *repository.EmployeeRepository, orgs *repository.OrgUnitRepository, shifts *repository.ShiftRepository, competencies *repository.CompetencyRepository, leaves *repository.LeaveRepository, attendance *repository.AttendanceRepository, movements *repository.MovementRepository, payroll *repository.PayrollRepository, audits *repository.AuditRepository, jwtSecret string, accessExpiry, refreshExpiry time.Duration) http.Handler {
+func New(pool *pgxpool.Pool, users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, employees *repository.EmployeeRepository, orgs *repository.OrgUnitRepository, shifts *repository.ShiftRepository, competencies *repository.CompetencyRepository, leaves *repository.LeaveRepository, attendance *repository.AttendanceRepository, movements *repository.MovementRepository, payroll *repository.PayrollRepository, audits *repository.AuditRepository, jwtSecret string, accessExpiry, refreshExpiry time.Duration) http.Handler {
 	r := chi.NewRouter()
 
-	r.Use(middleware.Logger)
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(requestLogger)
 	r.Use(middleware.Recoverer)
 	r.Use(cors)
+	r.Use(securityHeaders)
+	r.Use(maxBodySize)
 
-	r.Get("/health", handler.Health)
+	healthHandler := handler.NewHealthHandler(pool)
+	r.Get("/health", healthHandler.Health)
 
-	authHandler := handler.NewAuthHandler(users, refreshTokens, jwtSecret, accessExpiry, refreshExpiry)
+	authHandler := handler.NewAuthHandler(users, refreshTokens, audits, jwtSecret, accessExpiry, refreshExpiry)
 	r.Post("/auth/register", authHandler.Register)
 	r.Post("/auth/bootstrap", authHandler.Bootstrap)
 	r.Post("/auth/login", authHandler.Login)
@@ -32,12 +39,12 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 	orgHandler := handler.NewOrgHandler(orgs, audits)
 	shiftHandler := handler.NewShiftHandler(shifts, users, audits)
 	competencyHandler := handler.NewCompetencyHandler(competencies, users, audits)
-	leaveHandler := handler.NewLeaveHandler(leaves, users, audits)
-	attendanceHandler := handler.NewAttendanceHandler(attendance, users, audits)
+	leaveHandler := handler.NewLeaveHandler(leaves, users, orgs, audits)
+	attendanceHandler := handler.NewAttendanceHandler(attendance, users, orgs, audits)
 	movementHandler := handler.NewMovementHandler(movements, users, audits)
 	payrollHandler := handler.NewPayrollHandler(payroll, users, audits)
 	reportHandler := handler.NewReportHandler(payroll, users)
-	userHandler := handler.NewUserHandler(users, audits)
+	userHandler := handler.NewUserHandler(users, audits, refreshTokens)
 	r.Route("/api", func(api chi.Router) {
 		api.Use(appmiddleware.JWT(jwtSecret))
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/employees/me", employeeHandler.Me)
@@ -46,7 +53,7 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/employees/{id}", employeeHandler.Get)
 		api.With(appmiddleware.RequireRole("admin", "hr")).Put("/employees/{id}", employeeHandler.Update)
 		api.With(appmiddleware.RequireRole("admin")).Delete("/employees/{id}", employeeHandler.Delete)
-		api.With(appmiddleware.RequireRole("admin", "hr")).Get("/employees/{id}/history", employeeHandler.History)
+		api.With(appmiddleware.RequireRole("admin", "hr", "employee")).Get("/employees/{id}/history", employeeHandler.History)
 
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/org-units", orgHandler.List)
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/org-units/{id}", orgHandler.Get)
@@ -126,6 +133,26 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 	return r
 }
 
+func requestLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		started := time.Now()
+		next.ServeHTTP(ww, r)
+
+		status := ww.Status()
+		if status == 0 {
+			status = http.StatusOK
+		}
+		slog.Info("http request",
+			"request_id", middleware.GetReqID(r.Context()),
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", status,
+			"duration", time.Since(started),
+		)
+	})
+}
+
 // ponytail: allow-all CORS, dev only — restrict origins when wiring production domains.
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +162,25 @@ func cors(next http.Handler) http.Handler {
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("X-XSS-Protection", "0")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func maxBodySize(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		}
 		next.ServeHTTP(w, r)
 	})

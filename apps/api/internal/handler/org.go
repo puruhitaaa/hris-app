@@ -50,7 +50,7 @@ func (h *OrgHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not create organizational unit")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "create", "org_unit", created.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "create", "org_unit", created.ID, getUserID(r), auditIP(r), nil, created, nil)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -65,7 +65,7 @@ func (h *OrgHandler) Update(w http.ResponseWriter, r *http.Request) {
 		notFoundOrInternal(w, err, "could not update organizational unit")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "update", "org_unit", chi.URLParam(r, "id"), nil, nil)
+	logAudit(r.Context(), h.audit, "update", "org_unit", chi.URLParam(r, "id"), getUserID(r), auditIP(r), nil, updated, nil)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -79,7 +79,7 @@ func (h *OrgHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		notFoundOrInternal(w, err, "could not delete organizational unit")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "delete", "org_unit", chi.URLParam(r, "id"), nil, nil)
+	logAudit(r.Context(), h.audit, "delete", "org_unit", chi.URLParam(r, "id"), getUserID(r), auditIP(r), nil, nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -111,6 +111,6 @@ func (h *OrgHandler) Assign(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not assign employee")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "assign", "org_assignment", assignment.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "assign", "org_assignment", assignment.ID, getUserID(r), auditIP(r), nil, assignment, nil)
 	writeJSON(w, http.StatusCreated, assignment)
 }

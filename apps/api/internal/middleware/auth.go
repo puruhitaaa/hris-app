@@ -2,8 +2,10 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/hris-app/api/internal/auth"
 )
@@ -15,18 +17,26 @@ const (
 	RoleKey
 )
 
+const maxTokenLifetime = 24 * time.Hour
+
+func writeMiddlewareError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
 func JWT(secret string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			header := r.Header.Get("Authorization")
 			token, ok := strings.CutPrefix(header, "Bearer ")
 			if !ok || token == "" {
-				http.Error(w, `{"error":"missing or malformed authorization header"}`, http.StatusUnauthorized)
+				writeMiddlewareError(w, http.StatusUnauthorized, "missing or malformed authorization header")
 				return
 			}
 			claims, err := auth.ValidateToken(token, secret)
-			if err != nil {
-				http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
+			if err != nil || claims.ExpiresAt == nil || claims.ExpiresAt.After(time.Now().Add(maxTokenLifetime)) {
+				writeMiddlewareError(w, http.StatusUnauthorized, "invalid or expired token")
 				return
 			}
 			ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)

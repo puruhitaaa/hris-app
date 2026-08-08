@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 
@@ -21,6 +24,42 @@ type EmployeeHandler struct {
 
 func NewEmployeeHandler(employees *repository.EmployeeRepository, users *repository.UserRepository, audit *repository.AuditRepository) *EmployeeHandler {
 	return &EmployeeHandler{employees: employees, users: users, audit: audit}
+}
+
+func auditIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func logAudit(ctx context.Context, audit *repository.AuditRepository, action, entityType, entityID, userID, ipAddress string, oldValue, newValue any, metadata map[string]any) {
+	oldJSON, err := auditJSON(oldValue)
+	if err != nil {
+		slog.Error("audit value marshal failed", "action", action, "error", err)
+		return
+	}
+	newJSON, err := auditJSON(newValue)
+	if err != nil {
+		slog.Error("audit value marshal failed", "action", action, "error", err)
+		return
+	}
+	if err := audit.Log(ctx, action, entityType, entityID, userID, ipAddress, oldJSON, newJSON, metadata); err != nil {
+		slog.Error("audit log write failed", "action", action, "error", err)
+	}
+}
+
+func auditJSON(value any) (*string, error) {
+	if value == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	v := string(b)
+	return &v, nil
 }
 
 func (h *EmployeeHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +108,7 @@ func (h *EmployeeHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not create employee")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "create", "employee", created.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "create", "employee", created.ID, getUserID(r), auditIP(r), nil, created, nil)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -95,12 +134,17 @@ func (h *EmployeeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	current, err := h.employees.FindByID(r.Context(), id)
+	if err != nil {
+		notFoundOrInternal(w, err, "could not update employee")
+		return
+	}
 	updated, err := h.employees.Update(r.Context(), id, &e)
 	if err != nil {
 		notFoundOrInternal(w, err, "could not update employee")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "update", "employee", id, nil, nil)
+	logAudit(r.Context(), h.audit, "update", "employee", id, getUserID(r), auditIP(r), current, updated, nil)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -109,12 +153,23 @@ func (h *EmployeeHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		notFoundOrInternal(w, err, "could not deactivate employee")
 		return
 	}
-	h.audit.Log(r.Context(), getUserID(r), "deactivate", "employee", chi.URLParam(r, "id"), nil, nil)
+	logAudit(r.Context(), h.audit, "deactivate", "employee", chi.URLParam(r, "id"), getUserID(r), auditIP(r), nil, map[string]any{"status": "terminated"}, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *EmployeeHandler) History(w http.ResponseWriter, r *http.Request) {
-	history, err := h.employees.GetHistory(r.Context(), chi.URLParam(r, "id"))
+	id := chi.URLParam(r, "id")
+	e, err := h.employees.FindByID(r.Context(), id)
+	if err != nil {
+		notFoundOrInternal(w, err, "employee not found")
+		return
+	}
+	role := getUserRole(r)
+	if !strings.EqualFold(role, "admin") && !strings.EqualFold(role, "hr") && (e.UserID == nil || *e.UserID != getUserID(r)) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	history, err := h.employees.GetHistory(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not get employment history")
 		return

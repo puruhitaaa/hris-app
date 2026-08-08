@@ -32,9 +32,12 @@ services:
     init: true
     ports:
       - "8080:8080"
+    env_file:
+      - path: apps/api/.env
+        required: false
     environment:
       - DATABASE_URL=postgres://postgres:postgres@db:5432/hris?sslmode=disable
-      - JWT_SECRET=dev-secret-change-in-production
+      # JWT_SECRET: # REQUIRED - set via env_file or secrets manager
       - PORT=8080
     healthcheck:
       test: ["CMD", "/api", "healthcheck"]
@@ -54,6 +57,7 @@ services:
       - "5432:5432"
     environment:
       - POSTGRES_USER=postgres
+      # Change database credentials before deploying to production.
       - POSTGRES_PASSWORD=postgres
       - POSTGRES_DB=hris
     volumes:

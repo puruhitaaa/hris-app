@@ -49,7 +49,7 @@ func (h *PayrollHandler) CreateRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not read payroll run")
 		return
 	}
-	_ = h.audit.Log(r.Context(), getUserID(r), "create", "payroll_run", run.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "create", "payroll_run", run.ID, getUserID(r), auditIP(r), nil, run, nil)
 	writeJSON(w, http.StatusCreated, run)
 }
 
@@ -77,6 +77,9 @@ func (h *PayrollHandler) process(r *http.Request, runID, from, to, processedBy s
 		overtimePay := overtime * (salary / 173.33) * 1.5
 		otherDeductions := leaveDays * (salary / 26)
 		gross := salary + overtimePay
+		if otherDeductions > gross {
+			otherDeductions = gross
+		}
 		item := &model.PayrollItem{PayrollRunID: runID, EmployeeID: employee.ID, BaseSalary: salary, OvertimePay: overtimePay, OtherDeductions: otherDeductions, GrossPay: gross, TotalDeductions: otherDeductions, NetPay: gross - otherDeductions}
 		if _, err := h.payroll.CreateItem(r.Context(), item); err != nil {
 			return err
@@ -148,7 +151,7 @@ func (h *PayrollHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not approve payroll run")
 		return
 	}
-	_ = h.audit.Log(r.Context(), getUserID(r), "approve", "payroll_run", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "approve", "payroll_run", v.ID, getUserID(r), auditIP(r), map[string]any{"status": "pending_approval"}, v, nil)
 	writeJSON(w, 200, v)
 }
 func (h *PayrollHandler) Lock(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +160,7 @@ func (h *PayrollHandler) Lock(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not lock payroll run")
 		return
 	}
-	_ = h.audit.Log(r.Context(), getUserID(r), "lock", "payroll_run", v.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "lock", "payroll_run", v.ID, getUserID(r), auditIP(r), map[string]any{"status": "approved"}, v, nil)
 	writeJSON(w, 200, v)
 }
 
@@ -231,6 +234,6 @@ func (h *PayrollHandler) Override(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = h.payroll.UpdateRunTotals(r.Context(), updated.PayrollRunID)
-	_ = h.audit.Log(r.Context(), getUserID(r), "override", "payroll_item", updated.ID, nil, nil)
+	logAudit(r.Context(), h.audit, "override", "payroll_item", updated.ID, getUserID(r), auditIP(r), current, updated, nil)
 	writeJSON(w, 200, updated)
 }

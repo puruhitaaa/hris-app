@@ -38,6 +38,11 @@ func (r *LeaveRepository) UpdateType(ctx context.Context, id string, v model.Lea
 	e := r.pool.QueryRow(ctx, `UPDATE leave_types SET name=COALESCE(NULLIF($2,''),name),code=COALESCE(NULLIF($3,''),code),accrual_rate=$4,max_balance=$5,carryover_allowed=$6,max_carryover=$7,is_active=$8 WHERE id=$1 RETURNING id,name,code,accrual_rate,max_balance,carryover_allowed,max_carryover,is_active,created_at,updated_at`, id, v.Name, v.Code, v.AccrualRate, v.MaxBalance, v.CarryoverAllowed, v.MaxCarryover, v.IsActive).Scan(&o.ID, &o.Name, &o.Code, &o.AccrualRate, &o.MaxBalance, &o.CarryoverAllowed, &o.MaxCarryover, &o.IsActive, &o.CreatedAt, &o.UpdatedAt)
 	return &o, e
 }
+func (r *LeaveRepository) FindType(ctx context.Context, id string) (*model.LeaveType, error) {
+	var v model.LeaveType
+	e := r.pool.QueryRow(ctx, `SELECT id,name,code,accrual_rate,max_balance,carryover_allowed,max_carryover,is_active,created_at,updated_at FROM leave_types WHERE id=$1`, id).Scan(&v.ID, &v.Name, &v.Code, &v.AccrualRate, &v.MaxBalance, &v.CarryoverAllowed, &v.MaxCarryover, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+	return &v, e
+}
 func (r *LeaveRepository) Balances(ctx context.Context, employee string, year int) ([]model.LeaveBalance, error) {
 	rows, e := r.pool.Query(ctx, `SELECT b.leave_type_id,t.name,t.code,b.balance,b.used,b.year FROM employee_leave_balances b JOIN leave_types t ON t.id=b.leave_type_id WHERE b.employee_id=$1 AND b.year=$2 ORDER BY t.name`, employee, year)
 	if e != nil {
@@ -64,15 +69,30 @@ func (r *LeaveRepository) CreateRequest(ctx context.Context, v model.LeaveReques
 	return &o, e
 }
 func (r *LeaveRepository) ListRequests(ctx context.Context, status, employee string) ([]model.LeaveRequest, error) {
+	if employee == "" {
+		return r.listRequests(ctx, status, nil)
+	}
+	return r.listRequests(ctx, status, []string{employee})
+}
+
+func (r *LeaveRepository) ListRequestsForEmployees(ctx context.Context, status string, employees []string) ([]model.LeaveRequest, error) {
+	return r.listRequests(ctx, status, employees)
+}
+
+func (r *LeaveRepository) listRequests(ctx context.Context, status string, employees []string) ([]model.LeaveRequest, error) {
 	q := `SELECT lr.id,lr.employee_id,e.first_name||' '||e.last_name,e.employee_number,lr.leave_type_id,t.name,lr.start_date,lr.end_date,lr.days,lr.reason,lr.status,lr.approved_by,lr.approved_at,lr.rejection_reason,lr.created_at,lr.updated_at FROM leave_requests lr JOIN employees e ON e.id=lr.employee_id JOIN leave_types t ON t.id=lr.leave_type_id WHERE 1=1`
 	args := []any{}
 	if status != "" {
 		args = append(args, status)
 		q += ` AND lr.status=$` + num(len(args))
 	}
-	if employee != "" {
-		args = append(args, employee)
-		q += ` AND lr.employee_id=$` + num(len(args))
+	if employees != nil {
+		if len(employees) == 0 {
+			q += ` AND FALSE`
+		} else {
+			args = append(args, employees)
+			q += ` AND lr.employee_id=ANY($` + num(len(args)) + `::uuid[])`
+		}
 	}
 	q += ` ORDER BY lr.created_at DESC`
 	rows, e := r.pool.Query(ctx, q, args...)

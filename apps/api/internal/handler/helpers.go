@@ -31,6 +31,12 @@ func parsePagination(r *http.Request) (limit, offset int) {
 			page = n
 		}
 	}
+	if limit > 100 {
+		limit = 100
+	}
+	if limit <= 0 {
+		limit = 20
+	}
 	offset = (page - 1) * limit
 	return
 }
