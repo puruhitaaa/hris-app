@@ -2,11 +2,16 @@ package handler
 
 import (
 	"encoding/json"
-	"github.com/go-chi/chi/v5"
-	"github.com/hris-app/api/internal/model"
-	"github.com/hris-app/api/internal/repository"
+	"errors"
 	"net/http"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/hris-app/api/internal/model"
+	"github.com/hris-app/api/internal/repository"
 )
 
 type ShiftHandler struct {
@@ -25,6 +30,23 @@ func (h *ShiftHandler) ListPatterns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, v)
+}
+func (h *ShiftHandler) GetPattern(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid pattern id")
+		return
+	}
+	v, err := h.shifts.GetPattern(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "pattern not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 func (h *ShiftHandler) CreatePattern(w http.ResponseWriter, r *http.Request) {
 	var v struct {

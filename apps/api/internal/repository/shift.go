@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hris-app/api/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -27,6 +28,11 @@ func (r *ShiftRepository) ListPatterns(ctx context.Context) ([]model.ShiftPatter
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+func (r *ShiftRepository) GetPattern(ctx context.Context, id uuid.UUID) (*model.ShiftPattern, error) {
+	var out model.ShiftPattern
+	err := r.pool.QueryRow(ctx, `SELECT id,name,start_time,end_time,is_active,created_at,updated_at FROM shift_patterns WHERE id=$1`, id).Scan(&out.ID, &out.Name, &out.StartTime, &out.EndTime, &out.IsActive, &out.CreatedAt, &out.UpdatedAt)
+	return &out, err
 }
 func (r *ShiftRepository) CreatePattern(ctx context.Context, v model.ShiftPattern) (*model.ShiftPattern, error) {
 	var out model.ShiftPattern

@@ -57,6 +57,7 @@ func New(users *repository.UserRepository, refreshTokens *repository.RefreshToke
 		api.With(appmiddleware.RequireRole("admin")).Post("/org-units/{id}/assignments", orgHandler.Assign)
 
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/shift-patterns", shiftHandler.ListPatterns)
+		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/shift-patterns/{id}", shiftHandler.GetPattern)
 		api.With(appmiddleware.RequireRole("admin")).Post("/shift-patterns", shiftHandler.CreatePattern)
 		api.With(appmiddleware.RequireRole("admin")).Put("/shift-patterns/{id}", shiftHandler.UpdatePattern)
 		api.With(appmiddleware.RequireRole("admin", "hr", "employee")).Get("/employees/{id}/shift", shiftHandler.GetAssignment)
