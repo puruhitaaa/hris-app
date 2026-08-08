@@ -61,5 +61,6 @@ apps/web/e2e/.auth/
 tmp
 temp
 
+
 # Deepwork state
 .slim/deepwork/

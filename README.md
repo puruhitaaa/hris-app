@@ -1,95 +1,176 @@
-# hris-app
+<div align="center">
 
-This project was created with [Better-T-Stack](https://github.com/AmanVarshney01/create-better-t-stack), a modern TypeScript stack that combines React, TanStack Start, and more.
+# HRIS App
+
+A full-stack Human Resource Information System built with a Go API, React frontend, and PostgreSQL — orchestrated as a pnpm + Turborepo monorepo.
+
+![Dashboard Preview](docs/images/dashboard.png)
+
+[**Browse All Screenshots**](https://github.com/YOUR_USERNAME/hris-app/tree/main/docs/images)
+
+</div>
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| **Frontend** | React 19 · TanStack Router (file-based) · TanStack Query · Vite 8 · TanStack Start |
+| **UI** | Tailwind CSS v4 · shadcn/Base UI · Phosphor Icons · sonner toasts |
+| **Backend** | Go 1.25 · chi v5 · pgx/v5 (PostgreSQL) · JWT auth with refresh-token rotation |
+| **Database** | PostgreSQL 16 · golang-migrate (auto-runs on startup) |
+| **Monorepo** | pnpm 10 workspaces · Turborepo · Biome (lint/format via ultracite) |
+| **Infra** | Docker Compose (web · api · postgres) |
 
 ## Features
 
-- **TypeScript** - For type safety and improved developer experience
-- **TanStack Start** - SSR framework with TanStack Router
-- **TailwindCSS** - Utility-first CSS for rapid UI development
-- **Shared UI package** - shadcn/ui primitives live in `packages/ui`
-- **Biome** - Linting and formatting
-- **Turborepo** - Optimized monorepo build system
-
-## Getting Started
-
-First, install the dependencies:
-
-```bash
-pnpm install
-```
-
-Then, run the development server:
-
-```bash
-pnpm run dev
-```
-
-Open [http://localhost:3001](http://localhost:3001) in your browser to see the web application.
-
-## UI Customization
-
-React web apps in this stack share shadcn/ui primitives through `packages/ui`.
-
-- Change design tokens and global styles in `packages/ui/src/styles/globals.css`
-- Update shared primitives in `packages/ui/src/components/*`
-- Adjust shadcn aliases or style config in `packages/ui/components.json` and `apps/web/components.json`
-
-### Add more shared components
-
-Run this from the project root to add more primitives to the shared UI package:
-
-```bash
-npx shadcn@latest add accordion dialog popover sheet table -c packages/ui
-```
-
-Import shared components like this:
-
-```tsx
-import { Button } from "@hris-app/ui/components/button";
-```
-
-### Add app-specific blocks
-
-If you want to add app-specific blocks instead of shared primitives, run the shadcn CLI from `apps/web`.
-
-## Deployment
-
-### Docker Compose
-
-- Target: web
-- Config: `docker-compose.yml` (app Dockerfiles live in `apps/*/Dockerfile`)
-- Build images: pnpm run docker:build
-- Start: pnpm run docker:up
-- Logs: pnpm run docker:logs
-- Stop: pnpm run docker:down
-
-Environment variables are read from each app's `.env` file (baked into web builds for public variables) and overridden in `docker-compose.yml` for container networking.
-
-For more details, see the guide on [Deploying with Docker Compose](https://www.better-t-stack.dev/docs/guides/docker).
-
-## Git Hooks and Formatting
-
-- Run checks: `pnpm run check`
+- **Master Data** — Employee profiles, organizational units, shift patterns, roster, competency matrix
+- **Attendance** — Clock in/out, team/all views, correction requests, company holidays
+- **Leave Management** — Balance tracking, request/approve/reject workflow, leave types
+- **Payroll** — Run lifecycle (draft → processing → approval → lock), employee movements (promotions/transfers/salary adjustments), per-item overrides
+- **Reports** — Payslips, payroll summary, period-over-period comparison, CSV export
+- **Administration** — User management, audit logs, role-based access control (admin · hr · manager · employee)
+- **Auth** — JWT access + refresh token rotation, bcrypt passwords, bootstrap first-admin seeding
 
 ## Project Structure
 
 ```
 hris-app/
 ├── apps/
-│   ├── web/         # Frontend application (React + TanStack Start)
+│   ├── api/                    # Go REST API
+│   │   ├── main.go             # Entrypoint — wires config, db, migrations, repos, routes
+│   │   └── internal/
+│   │       ├── handler/        # HTTP handlers (auth, employees, payroll, etc.)
+│   │       ├── middleware/      # JWT + RBAC middleware
+│   │       ├── migrate/        # Embedded SQL migrations
+│   │       ├── repository/     # Hand-written SQL repositories (no ORM)
+│   │       └── server/         # chi router + route table with per-route role guards
+│   └── web/                    # React SPA (TanStack Start)
+│       ├── src/
+│       │   ├── routes/         # File-based routes (TanStack Router)
+│       │   ├── components/     # App-specific blocks (data-table, sidebar, auth-guard)
+│       │   ├── hooks/          # Domain hooks (use-employees, use-payroll, use-leave, etc.)
+│       │   └── lib/            # API client (single-flight refresh), auth provider
+│       └── e2e/                # Playwright e2e tests + screenshot scripts
 ├── packages/
-│   ├── ui/          # Shared shadcn/ui components and styles
+│   ├── ui/                     # @hris-app/ui — shared shadcn/Base UI primitives
+│   ├── env/                    # @hris-app/env — zod-validated environment config
+│   └── config/                 # @hris-app/config — shared tsconfig.base.json
+├── docker-compose.yml          # web:3001 · api:8080 · postgres:5432
+└── PRD-HRIS-MODULES.md         # Product requirements document
 ```
 
-## Available Scripts
+## Getting Started
 
-- `pnpm run dev`: Start all applications in development mode
-- `pnpm run build`: Build all applications
-- `pnpm run dev:web`: Start only the web application
-- `pnpm run check-types`: Check TypeScript types across all apps
-- `pnpm run check`: Run Biome formatting and linting
-- `pnpm run docker:build`: Build the Docker Compose images
-- `pnpm run docker:up`: Build and start the Docker Compose stack
-- `pnpm run docker:logs`: Tail logs from the Docker Compose stack
-- `pnpm run docker:down`: Stop the Docker Compose stack
+### Prerequisites
+
+- [Node.js](https://nodejs.org/) ≥ 20
+- [pnpm](https://pnpm.io/) ≥ 10
+- [Go](https://go.dev/) ≥ 1.25
+- [PostgreSQL](https://www.postgresql.org/) ≥ 16 (or use Docker)
+
+### Installation
+
+```bash
+pnpm install
+```
+
+### Environment
+
+Create `apps/api/.env`:
+
+```env
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/hris?sslmode=disable
+JWT_SECRET=dev-secret-change-in-production
+PORT=8080
+```
+
+### Development
+
+Run all services (frontend + API) with a single command:
+
+```bash
+pnpm dev
+```
+
+Or start them individually:
+
+```bash
+pnpm dev:web    # Frontend on http://localhost:3001
+pnpm dev:api    # API on http://localhost:8080
+```
+
+The API auto-runs database migrations on startup and seeds a bootstrap admin user at `POST /api/auth/bootstrap`.
+
+### Docker Compose
+
+```bash
+pnpm docker:up      # Build + start all services
+pnpm docker:logs    # Tail logs
+pnpm docker:down    # Stop all services
+```
+
+Services:
+| Service | Port | Description |
+|---|---|---|
+| `web` | 3001 | React frontend (Vite SSR) |
+| `api` | 8080 | Go REST API |
+| `db` | 5432 | PostgreSQL 16 |
+
+## API Overview
+
+All endpoints are under `/api` and require a Bearer JWT token (except auth routes).
+
+| Group | Endpoints | Roles |
+|---|---|---|
+| Auth | `register`, `bootstrap`, `login`, `refresh`, `logout` | Public / Bootstrap |
+| Employees | CRUD, `/me`, `/history` | admin/hr (write), manager/employee (read) |
+| Org Units | CRUD, `/members`, `/assignments` | admin/hr |
+| Shifts | Patterns, roster, employee shifts | admin/hr |
+| Competencies | Categories, assessments, matrix | admin/hr |
+| Leave | Types, balances, requests (approve/reject) | All (own), admin/hr (manage) |
+| Attendance | Clock in/out, my/team/all, corrections, holidays | All (own), manager (team), admin/hr (all) |
+| Payroll | Runs (create → process → approve → lock), items, overrides | admin/hr |
+| Reports | Payslips, summary, comparison, CSV export | admin/hr (all), employee (own payslip) |
+| Users | CRUD, role/status, password reset | admin |
+| Audit Logs | Read-only | admin |
+
+## RBAC
+
+Four roles enforced per-route via middleware:
+
+| Role | Scope |
+|---|---|
+| `admin` | Full access to all resources |
+| `hr` | Employee management, payroll, attendance, reports |
+| `manager` | Team attendance, leave approvals, read-only employee data |
+| `employee` | Self-service: own attendance, leave requests, payslips |
+
+## Testing
+
+```bash
+pnpm test:e2e    # Playwright e2e tests
+```
+
+The e2e suite seeds test data (4 users, one per role) and saves auth storage states to `e2e/.auth/`. Screenshot tests capture all 34 routes to `docs/images/`.
+
+## Scripts
+
+| Command | Description |
+|---|---|
+| `pnpm dev` | Start all apps in development mode |
+| `pnpm build` | Build all apps |
+| `pnpm dev:web` | Start frontend only |
+| `pnpm dev:api` | Start API only |
+| `pnpm build:api` | Vet + build Go binary |
+| `pnpm check` | Biome lint/format check |
+| `pnpm fix` | Biome auto-fix |
+| `pnpm check-types` | TypeScript type checking across all packages |
+| `pnpm docker:up` | Build + start Docker Compose stack |
+| `pnpm docker:down` | Stop Docker Compose stack |
+| `pnpm test:e2e` | Run Playwright e2e tests |
+
+## License
+
+Private — not for distribution.
