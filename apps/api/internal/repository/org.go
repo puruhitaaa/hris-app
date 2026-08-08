@@ -151,6 +151,18 @@ func (r *OrgUnitRepository) IsManagerOf(ctx context.Context, managerID, employee
 	return allowed, err
 }
 
+func (r *OrgUnitRepository) IsManagerOfUnit(ctx context.Context, managerID, orgUnitID string) (bool, error) {
+	var allowed bool
+	err := r.pool.QueryRow(ctx, `WITH RECURSIVE managed_units AS (
+		SELECT id FROM organizational_units WHERE manager_id=$1
+		UNION ALL
+		SELECT child.id FROM organizational_units child
+		JOIN managed_units parent ON child.parent_id=parent.id
+	)
+	SELECT EXISTS(SELECT 1 FROM managed_units WHERE id=$2)`, managerID, orgUnitID).Scan(&allowed)
+	return allowed, err
+}
+
 const assignmentSelect = `SELECT a.id, a.employee_id, a.org_unit_id, o.name, a.position,
 	a.is_current, a.effective_date::text, a.end_date::text, a.created_at::text
 	FROM employee_org_assignments a JOIN organizational_units o ON o.id=a.org_unit_id`

@@ -11,15 +11,17 @@ import (
 type CompetencyHandler struct {
 	repo  *repository.CompetencyRepository
 	users *repository.UserRepository
+	org   *repository.OrgUnitRepository
 	audit *repository.AuditRepository
 }
 
-func NewCompetencyHandler(r *repository.CompetencyRepository, u *repository.UserRepository, a *repository.AuditRepository) *CompetencyHandler {
-	return &CompetencyHandler{repo: r, users: u, audit: a}
+func NewCompetencyHandler(r *repository.CompetencyRepository, u *repository.UserRepository, org *repository.OrgUnitRepository, a *repository.AuditRepository) *CompetencyHandler {
+	return &CompetencyHandler{repo: r, users: u, org: org, audit: a}
 }
 func (h *CompetencyHandler) Categories(w http.ResponseWriter, r *http.Request) {
 	v, e := h.repo.ListCategories(r.Context())
 	if e != nil {
+		logInternalError(r, "list competency categories", e)
 		writeError(w, 500, "internal error")
 		return
 	}
@@ -42,6 +44,7 @@ func (h *CompetencyHandler) CreateCategory(w http.ResponseWriter, r *http.Reques
 func (h *CompetencyHandler) List(w http.ResponseWriter, r *http.Request) {
 	v, e := h.repo.List(r.Context(), r.URL.Query().Get("category_id"))
 	if e != nil {
+		logInternalError(r, "list competencies", e)
 		writeError(w, 500, "internal error")
 		return
 	}
@@ -71,8 +74,26 @@ func (h *CompetencyHandler) Employee(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if role == "manager" {
+		managerID, e := h.users.EmployeeID(r.Context(), getUserID(r))
+		if e != nil {
+			writeError(w, 400, "employee profile not found")
+			return
+		}
+		allowed, e := h.org.IsManagerOf(r.Context(), managerID, id)
+		if e != nil {
+			logInternalError(r, "check competency scope", e)
+			writeError(w, 500, "internal error")
+			return
+		}
+		if !allowed {
+			writeError(w, 403, "forbidden")
+			return
+		}
+	}
 	v, e := h.repo.Employee(r.Context(), id)
 	if e != nil {
+		logInternalError(r, "get employee competencies", e)
 		writeError(w, 500, "internal error")
 		return
 	}
@@ -90,6 +111,18 @@ func (h *CompetencyHandler) Assess(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "employee profile not found")
 		return
 	}
+	if getUserRole(r) == "manager" {
+		allowed, e := h.org.IsManagerOf(r.Context(), empID, v.EmployeeID)
+		if e != nil {
+			logInternalError(r, "check competency assessment scope", e)
+			writeError(w, 500, "internal error")
+			return
+		}
+		if !allowed {
+			writeError(w, 403, "forbidden")
+			return
+		}
+	}
 	v.AssessedBy = &empID
 	o, e := h.repo.UpsertEmployee(r.Context(), v)
 	if e != nil {
@@ -102,6 +135,7 @@ func (h *CompetencyHandler) Assess(w http.ResponseWriter, r *http.Request) {
 func (h *CompetencyHandler) Matrix(w http.ResponseWriter, r *http.Request) {
 	v, e := h.repo.Matrix(r.Context(), r.URL.Query().Get("department"), r.URL.Query().Get("employee_id"))
 	if e != nil {
+		logInternalError(r, "build competency matrix", e)
 		writeError(w, 500, "internal error")
 		return
 	}

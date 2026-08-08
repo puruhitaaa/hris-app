@@ -40,7 +40,7 @@ services:
       # JWT_SECRET: # REQUIRED - set via env_file or secrets manager
       - PORT=8080
     healthcheck:
-      test: ["CMD", "/api", "healthcheck"]
+      test: ["CMD", "/api", "-healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 5

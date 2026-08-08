@@ -1,8 +1,11 @@
 package server
 
 import (
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -14,13 +17,13 @@ import (
 	"github.com/hris-app/api/internal/repository"
 )
 
-func New(pool *pgxpool.Pool, users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, employees *repository.EmployeeRepository, orgs *repository.OrgUnitRepository, shifts *repository.ShiftRepository, competencies *repository.CompetencyRepository, leaves *repository.LeaveRepository, attendance *repository.AttendanceRepository, movements *repository.MovementRepository, payroll *repository.PayrollRepository, audits *repository.AuditRepository, jwtSecret string, accessExpiry, refreshExpiry time.Duration) http.Handler {
+func New(pool *pgxpool.Pool, users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, employees *repository.EmployeeRepository, orgs *repository.OrgUnitRepository, shifts *repository.ShiftRepository, competencies *repository.CompetencyRepository, leaves *repository.LeaveRepository, attendance *repository.AttendanceRepository, movements *repository.MovementRepository, payroll *repository.PayrollRepository, audits *repository.AuditRepository, jwtSecret, bootstrapSecret string, accessExpiry, refreshExpiry time.Duration) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(requestLogger)
-	r.Use(middleware.Recoverer)
+	r.Use(recoveryLogger)
 	r.Use(cors)
 	r.Use(securityHeaders)
 	r.Use(maxBodySize)
@@ -28,7 +31,7 @@ func New(pool *pgxpool.Pool, users *repository.UserRepository, refreshTokens *re
 	healthHandler := handler.NewHealthHandler(pool)
 	r.Get("/health", healthHandler.Health)
 
-	authHandler := handler.NewAuthHandler(users, refreshTokens, audits, jwtSecret, accessExpiry, refreshExpiry)
+	authHandler := handler.NewAuthHandler(pool, users, refreshTokens, audits, jwtSecret, bootstrapSecret, accessExpiry, refreshExpiry)
 	r.Post("/auth/register", authHandler.Register)
 	r.Post("/auth/bootstrap", authHandler.Bootstrap)
 	r.Post("/auth/login", authHandler.Login)
@@ -36,17 +39,17 @@ func New(pool *pgxpool.Pool, users *repository.UserRepository, refreshTokens *re
 	r.Post("/auth/logout", authHandler.Logout)
 
 	employeeHandler := handler.NewEmployeeHandler(employees, users, audits)
-	orgHandler := handler.NewOrgHandler(orgs, audits)
+	orgHandler := handler.NewOrgHandler(orgs, users, audits)
 	shiftHandler := handler.NewShiftHandler(shifts, users, audits)
-	competencyHandler := handler.NewCompetencyHandler(competencies, users, audits)
+	competencyHandler := handler.NewCompetencyHandler(competencies, users, orgs, audits)
 	leaveHandler := handler.NewLeaveHandler(leaves, users, orgs, audits)
 	attendanceHandler := handler.NewAttendanceHandler(attendance, users, orgs, audits)
-	movementHandler := handler.NewMovementHandler(movements, users, audits)
+	movementHandler := handler.NewMovementHandler(movements, users, orgs, audits)
 	payrollHandler := handler.NewPayrollHandler(payroll, users, audits)
-	reportHandler := handler.NewReportHandler(payroll, users)
+	reportHandler := handler.NewReportHandler(payroll, users, orgs)
 	userHandler := handler.NewUserHandler(users, audits, refreshTokens)
 	r.Route("/api", func(api chi.Router) {
-		api.Use(appmiddleware.JWT(jwtSecret))
+		api.Use(appmiddleware.JWT(jwtSecret, pool))
 		api.With(appmiddleware.RequireRole("admin", "hr", "manager", "employee")).Get("/employees/me", employeeHandler.Me)
 		api.With(appmiddleware.RequireRole("admin", "hr")).Get("/employees", employeeHandler.List)
 		api.With(appmiddleware.RequireRole("admin", "hr")).Post("/employees", employeeHandler.Create)
@@ -136,6 +139,8 @@ func New(pool *pgxpool.Pool, users *repository.UserRepository, refreshTokens *re
 func requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		requestID := middleware.GetReqID(r.Context())
+		w.Header().Set("X-Request-Id", requestID)
 		started := time.Now()
 		next.ServeHTTP(ww, r)
 
@@ -143,13 +148,38 @@ func requestLogger(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
+		userID, _ := appmiddleware.UserID(r.Context())
 		slog.Info("http request",
-			"request_id", middleware.GetReqID(r.Context()),
+			"request_id", requestID,
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", status,
 			"duration", time.Since(started),
+			"user_id", userID,
 		)
+	})
+}
+
+func recoveryLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				requestID := middleware.GetReqID(r.Context())
+				userID, _ := appmiddleware.UserID(r.Context())
+				slog.Error("panic recovered",
+					"error", fmt.Sprintf("%v", rec),
+					"stack", string(debug.Stack()),
+					"method", r.Method,
+					"path", r.URL.Path,
+					"request_id", requestID,
+					"user_id", userID,
+				)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "internal error"})
+			}
+		}()
+		next.ServeHTTP(w, r)
 	})
 }
 

@@ -153,6 +153,10 @@ func (r *AttendanceRepository) findCorrection(ctx context.Context, id string) (*
 	return v, nil
 }
 
+func (r *AttendanceRepository) FindCorrection(ctx context.Context, id string) (*model.AttendanceCorrection, error) {
+	return r.findCorrection(ctx, id)
+}
+
 func (r *AttendanceRepository) CreateCorrection(ctx context.Context, c *model.AttendanceCorrection) (*model.AttendanceCorrection, error) {
 	var id string
 	err := r.pool.QueryRow(ctx, `INSERT INTO attendance_corrections

@@ -134,6 +134,12 @@ func (h *EmployeeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if e.EmployeeNumber == "" && e.FirstName == "" && e.LastName == "" && e.Email == "" && e.DateOfBirth == nil &&
+		e.Gender == nil && e.Phone == nil && e.Address == nil && e.EmergencyContactName == nil &&
+		e.EmergencyContactPhone == nil && e.HireDate == "" && e.Status == "" {
+		writeError(w, http.StatusBadRequest, "at least one field must be provided")
+		return
+	}
 	current, err := h.employees.FindByID(r.Context(), id)
 	if err != nil {
 		notFoundOrInternal(w, err, "could not update employee")

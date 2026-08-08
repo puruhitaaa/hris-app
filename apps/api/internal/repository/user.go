@@ -19,7 +19,7 @@ func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
 func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*model.User, error) {
 	var u model.User
 	err := r.pool.QueryRow(ctx,
-		`SELECT id, email, password_hash, role, is_active, created_at, updated_at FROM users WHERE email = $1`, email).
+		`SELECT id, email, password_hash, role, is_active, created_at, updated_at FROM users WHERE LOWER(email) = LOWER($1)`, email).
 		Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.IsActive, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -75,6 +75,12 @@ func (r *UserRepository) HasAdmin(ctx context.Context) (bool, error) {
 	var count int
 	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&count)
 	return count > 0, err
+}
+
+func (r *UserRepository) CountActiveAdmins(ctx context.Context) (int, error) {
+	var count int
+	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_active = true`).Scan(&count)
+	return count, err
 }
 
 func (r *UserRepository) SetRole(ctx context.Context, id, role string) error {

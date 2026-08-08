@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/go-chi/chi/v5"
 	"github.com/hris-app/api/internal/model"
@@ -21,14 +22,21 @@ func NewLeaveHandler(r *repository.LeaveRepository, u *repository.UserRepository
 	return &LeaveHandler{repo: r, users: u, org: org, audit: a}
 }
 func (h *LeaveHandler) Types(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	v, e := h.repo.ListTypes(r.Context())
 	if e != nil {
+		logInternalError(r, "list leave types", e)
 		writeError(w, 500, "internal error")
 		return
 	}
 	writeJSON(w, 200, v)
 }
 func (h *LeaveHandler) CreateType(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	var v model.LeaveType
 	if json.NewDecoder(r.Body).Decode(&v) != nil || v.Name == "" || v.Code == "" {
 		writeError(w, 400, "name and code required")
@@ -43,6 +51,9 @@ func (h *LeaveHandler) CreateType(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, o)
 }
 func (h *LeaveHandler) UpdateType(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	var v model.LeaveType
 	if json.NewDecoder(r.Body).Decode(&v) != nil {
 		writeError(w, 400, "invalid leave type")
@@ -63,6 +74,9 @@ func (h *LeaveHandler) UpdateType(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, o)
 }
 func (h *LeaveHandler) Balance(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	id := chi.URLParam(r, "id")
 	if !h.selfOrStaff(r, id) {
 		writeError(w, 403, "forbidden")
@@ -76,12 +90,16 @@ func (h *LeaveHandler) Balance(w http.ResponseWriter, r *http.Request) {
 	}
 	v, e := h.repo.Balances(r.Context(), id, year)
 	if e != nil {
+		logInternalError(r, "get leave balance", e)
 		writeError(w, 500, "internal error")
 		return
 	}
 	writeJSON(w, 200, v)
 }
 func (h *LeaveHandler) SetBalance(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	var req struct {
 		LeaveTypeID string  `json:"leave_type_id"`
 		Year        int     `json:"year"`
@@ -101,6 +119,9 @@ func (h *LeaveHandler) SetBalance(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 func (h *LeaveHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	var req struct {
 		LeaveTypeID string   `json:"leave_type_id"`
 		Start       string   `json:"start_date"`
@@ -144,6 +165,7 @@ func (h *LeaveHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	ok, e := h.repo.HasBalance(r.Context(), employee, req.LeaveTypeID, start.Year(), days)
 	if e != nil {
+		logInternalError(r, "check leave balance", e)
 		writeError(w, 500, "internal error")
 		return
 	}
@@ -160,6 +182,9 @@ func (h *LeaveHandler) CreateRequest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, o)
 }
 func (h *LeaveHandler) Requests(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	employee := ""
 	role := getUserRole(r)
 	if role == "employee" {
@@ -178,12 +203,14 @@ func (h *LeaveHandler) Requests(w http.ResponseWriter, r *http.Request) {
 		}
 		employees, err := h.org.ManagedEmployeeIDs(r.Context(), manager)
 		if err != nil {
+			logInternalError(r, "list managed employees", err)
 			writeError(w, 500, "internal error")
 			return
 		}
 		if q := r.URL.Query().Get("employee_id"); q != "" {
 			allowed, err := h.org.IsManagerOf(r.Context(), manager, q)
 			if err != nil {
+				logInternalError(r, "check leave request scope", err)
 				writeError(w, 500, "internal error")
 				return
 			}
@@ -198,12 +225,16 @@ func (h *LeaveHandler) Requests(w http.ResponseWriter, r *http.Request) {
 		v, e = h.repo.ListRequests(r.Context(), r.URL.Query().Get("status"), employee)
 	}
 	if e != nil {
+		logInternalError(r, "list leave requests", e)
 		writeError(w, 500, "internal error")
 		return
 	}
 	writeJSON(w, 200, v)
 }
 func (h *LeaveHandler) Approve(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	employee, e := h.users.EmployeeID(r.Context(), getUserID(r))
 	if e != nil {
 		writeError(w, 400, "employee profile not found")
@@ -217,6 +248,7 @@ func (h *LeaveHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		}
 		allowed, err := h.org.IsManagerOf(r.Context(), employee, request.EmployeeID)
 		if err != nil {
+			logInternalError(r, "check leave approval scope", err)
 			writeError(w, 500, "internal error")
 			return
 		}
@@ -234,10 +266,16 @@ func (h *LeaveHandler) Approve(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, o)
 }
 func (h *LeaveHandler) Reject(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	var v struct {
 		Reason string `json:"rejection_reason"`
 	}
-	json.NewDecoder(r.Body).Decode(&v)
+	if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+		writeError(w, 400, "invalid request body")
+		return
+	}
 	if getUserRole(r) == "manager" {
 		manager, err := h.users.EmployeeID(r.Context(), getUserID(r))
 		if err != nil {
@@ -251,6 +289,7 @@ func (h *LeaveHandler) Reject(w http.ResponseWriter, r *http.Request) {
 		}
 		allowed, err := h.org.IsManagerOf(r.Context(), manager, request.EmployeeID)
 		if err != nil {
+			logInternalError(r, "check leave rejection scope", err)
 			writeError(w, 500, "internal error")
 			return
 		}
@@ -268,6 +307,9 @@ func (h *LeaveHandler) Reject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, o)
 }
 func (h *LeaveHandler) Cancel(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	id := chi.URLParam(r, "id")
 	o, e := h.repo.FindRequest(r.Context(), id)
 	if e != nil {

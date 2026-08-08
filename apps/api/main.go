@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,6 +21,10 @@ import (
 )
 
 func main() {
+	migrateFlag := flag.Bool("migrate", false, "run database migrations then exit")
+	healthcheckFlag := flag.Bool("healthcheck", false, "check database connectivity then exit")
+	flag.Parse()
+
 	level := slog.LevelInfo
 	if os.Getenv("LOG_LEVEL") == "debug" {
 		level = slog.LevelDebug
@@ -28,35 +33,49 @@ func main() {
 		Level: level,
 	})))
 
-	// ponytail: subcommand mode for docker healthcheck; add when CLI flags are needed.
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		cfg := config.Load()
-		resp, err := http.Get("http://localhost:" + cfg.Port + "/health")
-		if err != nil || resp.StatusCode != http.StatusOK {
-			os.Exit(1)
-		}
-		resp.Body.Close()
-		os.Exit(0)
-	}
-
 	cfg := config.Load()
 	slog.Info("server starting", "port", cfg.Port, "env", os.Getenv("APP_ENV"))
 
-	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
+	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		slog.Error("failed to parse database config", "error", err)
+		os.Exit(1)
+	}
+	poolCfg.MaxConns = getEnvInt("DB_MAX_CONNS", 10)
+	poolCfg.MinConns = getEnvInt("DB_MIN_CONNS", 2)
+	poolCfg.MaxConnLifetime = getEnvDuration("DB_MAX_CONN_LIFETIME", time.Hour)
+	poolCfg.MaxConnIdleTime = getEnvDuration("DB_MAX_CONN_IDLE_TIME", 30*time.Minute)
+	poolCfg.HealthCheckPeriod = getEnvDuration("DB_HEALTH_CHECK_PERIOD", time.Minute)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		slog.Error("connect database", "err", err)
 		os.Exit(1)
 	}
 	defer pool.Close()
 
-	if err := pool.Ping(context.Background()); err != nil {
+	if err := pool.Ping(ctx); err != nil {
 		slog.Error("ping database", "err", err)
 		os.Exit(1)
 	}
 
-	if err := migrate.Run(cfg.DatabaseURL); err != nil {
-		slog.Error("run migrations", "err", err)
-		os.Exit(1)
+	if *healthcheckFlag {
+		return
+	}
+
+	if cfg.MigrateOnStartup || *migrateFlag {
+		slog.Info("running migrations")
+		if err := migrate.Run(cfg.DatabaseURL); err != nil {
+			slog.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("migrations complete")
+		if *migrateFlag {
+			pool.Close()
+			return
+		}
 	}
 
 	users := repository.NewUserRepository(pool)
@@ -73,8 +92,8 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           server.New(pool, users, refreshTokens, employees, orgs, shifts, competencies, leaves, attendance, movements, payroll, audits, cfg.JWTSecret, cfg.AccessTokenExpiry, cfg.RefreshTokenExpiry),
-		ErrorLog:          log.New(os.Stderr, "", 0),
+		Handler:           server.New(pool, users, refreshTokens, employees, orgs, shifts, competencies, leaves, attendance, movements, payroll, audits, cfg.JWTSecret, cfg.BootstrapSecret, cfg.AccessTokenExpiry, cfg.RefreshTokenExpiry),
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
 		ReadTimeout:       15 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -106,4 +125,23 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+func getEnvInt(key string, defaultVal int32) int32 {
+	if v := os.Getenv(key); v != "" {
+		var n int32
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil {
+			return n
+		}
+	}
+	return defaultVal
+}
+
+func getEnvDuration(key string, defaultVal time.Duration) time.Duration {
+	if v := os.Getenv(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			return d
+		}
+	}
+	return defaultVal
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math/big"
 	"net/http"
 
@@ -26,6 +27,7 @@ func NewUserHandler(u *repository.UserRepository, a *repository.AuditRepository,
 func (h *UserHandler) List(w http.ResponseWriter, r *http.Request) {
 	v, e := h.users.List(r.Context())
 	if e != nil {
+		logInternalError(r, "list users", e)
 		writeError(w, 500, "internal error")
 		return
 	}
@@ -43,6 +45,7 @@ func (h *UserHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, e := auth.HashPassword(v.Password)
 	if e != nil {
+		logInternalError(r, "hash user password", e)
 		writeError(w, 500, "internal error")
 		return
 	}
@@ -72,6 +75,18 @@ func (h *UserHandler) Role(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not change role")
 		return
 	}
+	if old.Role == "admin" && old.IsActive && v.Role != "admin" {
+		count, err := h.users.CountActiveAdmins(r.Context())
+		if err != nil {
+			logInternalError(r, "count active admins", err)
+			writeError(w, 500, "could not change role")
+			return
+		}
+		if count == 1 {
+			writeError(w, http.StatusForbidden, "cannot modify the last active admin")
+			return
+		}
+	}
 	o, e := h.users.UpdateRole(r.Context(), id, v.Role)
 	if e != nil {
 		if errors.Is(e, pgx.ErrNoRows) {
@@ -82,6 +97,7 @@ func (h *UserHandler) Role(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e = h.users.IncrementTokenVersion(r.Context(), o.ID); e != nil {
+		logInternalError(r, "increment role token version", e)
 		writeError(w, 500, "could not change role")
 		return
 	}
@@ -106,6 +122,18 @@ func (h *UserHandler) Status(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "could not update status")
 		return
 	}
+	if old.Role == "admin" && old.IsActive && !v.Active {
+		count, err := h.users.CountActiveAdmins(r.Context())
+		if err != nil {
+			logInternalError(r, "count active admins", err)
+			writeError(w, 500, "could not update status")
+			return
+		}
+		if count == 1 {
+			writeError(w, http.StatusForbidden, "cannot modify the last active admin")
+			return
+		}
+	}
 	o, e := h.users.UpdateStatus(r.Context(), id, v.Active)
 	if e != nil {
 		if errors.Is(e, pgx.ErrNoRows) {
@@ -116,6 +144,7 @@ func (h *UserHandler) Status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e = h.users.IncrementTokenVersion(r.Context(), o.ID); e != nil {
+		logInternalError(r, "increment status token version", e)
 		writeError(w, 500, "could not update status")
 		return
 	}
@@ -131,7 +160,8 @@ func (h *UserHandler) Reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	if _, e := h.users.FindByID(r.Context(), id); e != nil {
+	user, e := h.users.FindByID(r.Context(), id)
+	if e != nil {
 		if errors.Is(e, pgx.ErrNoRows) {
 			writeError(w, 404, "user not found")
 			return
@@ -144,6 +174,7 @@ func (h *UserHandler) Reset(w http.ResponseWriter, r *http.Request) {
 		var err error
 		v.Password, err = randomPassword()
 		if err != nil {
+			logInternalError(r, "generate reset password", err)
 			writeError(w, 500, "could not reset password")
 			return
 		}
@@ -154,19 +185,20 @@ func (h *UserHandler) Reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e := h.users.IncrementTokenVersion(r.Context(), id); e != nil {
+		logInternalError(r, "increment reset token version", e)
 		writeError(w, 500, "could not reset password")
 		return
 	}
 	if e := h.refreshTokens.DeleteByUserID(r.Context(), id); e != nil {
+		logInternalError(r, "delete reset refresh tokens", e)
 		writeError(w, 500, "could not reset password")
 		return
 	}
 	logAudit(r.Context(), h.audit, "reset-password", "user", id, getUserID(r), auditIP(r), nil, map[string]any{"password_reset": true}, nil)
 	if generated {
-		writeJSON(w, 200, map[string]string{"password": v.Password})
-		return
+		slog.Debug("generated password for user", "email", user.Email, "note", "share securely with user")
 	}
-	writeJSON(w, 200, map[string]string{"message": "password reset successfully"})
+	writeJSON(w, 200, map[string]string{"message": "password reset successful", "email": user.Email})
 }
 func (h *UserHandler) Password(w http.ResponseWriter, r *http.Request) {
 	var v struct {
@@ -183,15 +215,23 @@ func (h *UserHandler) Password(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hash, e := auth.HashPassword(v.NewPassword)
-	if e != nil || h.users.SetPassword(r.Context(), u.ID, hash) != nil {
+	if e != nil {
+		logInternalError(r, "set user password", e)
+		writeError(w, 500, "could not change password")
+		return
+	}
+	if e = h.users.SetPassword(r.Context(), u.ID, hash); e != nil {
+		logInternalError(r, "set user password", e)
 		writeError(w, 500, "could not change password")
 		return
 	}
 	if e := h.users.IncrementTokenVersion(r.Context(), u.ID); e != nil {
+		logInternalError(r, "increment password token version", e)
 		writeError(w, 500, "could not change password")
 		return
 	}
 	if e := h.refreshTokens.DeleteByUserID(r.Context(), u.ID); e != nil {
+		logInternalError(r, "delete password refresh tokens", e)
 		writeError(w, 500, "could not change password")
 		return
 	}
@@ -217,6 +257,7 @@ func (h *UserHandler) Audit(w http.ResponseWriter, r *http.Request) {
 	limit, offset := parsePagination(r)
 	v, e := h.audit.List(r.Context(), r.URL.Query().Get("user_id"), r.URL.Query().Get("action"), r.URL.Query().Get("entity_type"), r.URL.Query().Get("start_date"), r.URL.Query().Get("end_date"), limit, offset)
 	if e != nil {
+		logInternalError(r, "list audit logs", e)
 		writeError(w, 500, "internal error")
 		return
 	}

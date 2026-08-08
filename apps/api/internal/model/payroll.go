@@ -6,9 +6,9 @@ type PayrollRun struct {
 	PeriodEnd       string  `json:"period_end"`
 	Status          string  `json:"status"`
 	TotalEmployees  int     `json:"total_employees"`
-	TotalGross      float64 `json:"total_gross"`
-	TotalDeductions float64 `json:"total_deductions"`
-	TotalNet        float64 `json:"total_net"`
+	TotalGross      int64   `json:"total_gross"`
+	TotalDeductions int64   `json:"total_deductions"`
+	TotalNet        int64   `json:"total_net"`
 	ProcessedBy     *string `json:"processed_by,omitempty"`
 	ApprovedBy      *string `json:"approved_by,omitempty"`
 	ApprovedAt      *string `json:"approved_at,omitempty"`
@@ -21,16 +21,16 @@ type PayrollItem struct {
 	EmployeeID      string  `json:"employee_id"`
 	EmployeeName    string  `json:"employee_name,omitempty"`
 	EmployeeNumber  string  `json:"employee_number,omitempty"`
-	BaseSalary      float64 `json:"base_salary"`
-	OvertimePay     float64 `json:"overtime_pay"`
-	ShiftAllowance  float64 `json:"shift_allowance"`
-	Bonus           float64 `json:"bonus"`
-	OtherEarnings   float64 `json:"other_earnings"`
-	GrossPay        float64 `json:"gross_pay"`
-	TaxDeduction    float64 `json:"tax_deduction"`
-	SocialSecurity  float64 `json:"social_security"`
-	OtherDeductions float64 `json:"other_deductions"`
-	TotalDeductions float64 `json:"total_deductions"`
-	NetPay          float64 `json:"net_pay"`
+	BaseSalary      int64   `json:"base_salary"`
+	OvertimePay     int64   `json:"overtime_pay"`
+	ShiftAllowance  int64   `json:"shift_allowance"`
+	Bonus           int64   `json:"bonus"`
+	OtherEarnings   int64   `json:"other_earnings"`
+	GrossPay        int64   `json:"gross_pay"`
+	TaxDeduction    int64   `json:"tax_deduction"`
+	SocialSecurity  int64   `json:"social_security"`
+	OtherDeductions int64   `json:"other_deductions"`
+	TotalDeductions int64   `json:"total_deductions"`
+	NetPay          int64   `json:"net_pay"`
 	Notes           *string `json:"notes,omitempty"`
 }

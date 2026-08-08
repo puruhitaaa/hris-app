@@ -12,11 +12,12 @@ import (
 type MovementHandler struct {
 	movements *repository.MovementRepository
 	users     *repository.UserRepository
+	org       *repository.OrgUnitRepository
 	audit     *repository.AuditRepository
 }
 
-func NewMovementHandler(movements *repository.MovementRepository, users *repository.UserRepository, audit *repository.AuditRepository) *MovementHandler {
-	return &MovementHandler{movements: movements, users: users, audit: audit}
+func NewMovementHandler(movements *repository.MovementRepository, users *repository.UserRepository, org *repository.OrgUnitRepository, audit *repository.AuditRepository) *MovementHandler {
+	return &MovementHandler{movements: movements, users: users, org: org, audit: audit}
 }
 
 func (h *MovementHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -32,10 +33,27 @@ func (h *MovementHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "employee_id, movement_type and effective_date required")
 		return
 	}
+	validTypes := map[string]bool{"promotion": true, "transfer": true, "salary_adjustment": true}
+	if !validTypes[req.MovementType] {
+		writeError(w, http.StatusBadRequest, "invalid movement type, must be: promotion, transfer, or salary_adjustment")
+		return
+	}
 	requestedBy, err := h.users.EmployeeID(r.Context(), getUserID(r))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "employee profile not found")
 		return
+	}
+	if getUserRole(r) == "manager" {
+		allowed, err := h.org.IsManagerOf(r.Context(), requestedBy, req.EmployeeID)
+		if err != nil {
+			logInternalError(r, "determine movement team access", err)
+			writeError(w, http.StatusInternalServerError, "could not determine team access")
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
 	}
 	oldValue, _ := json.Marshal(req.OldValue)
 	newValue, err := json.Marshal(req.NewValue)
@@ -55,6 +73,7 @@ func (h *MovementHandler) Create(w http.ResponseWriter, r *http.Request) {
 func (h *MovementHandler) List(w http.ResponseWriter, r *http.Request) {
 	v, err := h.movements.List(r.Context(), r.URL.Query().Get("employee_id"), r.URL.Query().Get("movement_type"), r.URL.Query().Get("status"))
 	if err != nil {
+		logInternalError(r, "list movements", err)
 		writeError(w, http.StatusInternalServerError, "could not list movements")
 		return
 	}
@@ -72,6 +91,7 @@ func (h *MovementHandler) Employee(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := h.movements.ListByEmployee(r.Context(), id)
 	if err != nil {
+		logInternalError(r, "list employee movements", err)
 		writeError(w, http.StatusInternalServerError, "could not list movements")
 		return
 	}

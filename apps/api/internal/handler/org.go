@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -14,16 +15,18 @@ import (
 
 type OrgHandler struct {
 	orgs  *repository.OrgUnitRepository
+	users *repository.UserRepository
 	audit *repository.AuditRepository
 }
 
-func NewOrgHandler(orgs *repository.OrgUnitRepository, audit *repository.AuditRepository) *OrgHandler {
-	return &OrgHandler{orgs: orgs, audit: audit}
+func NewOrgHandler(orgs *repository.OrgUnitRepository, users *repository.UserRepository, audit *repository.AuditRepository) *OrgHandler {
+	return &OrgHandler{orgs: orgs, users: users, audit: audit}
 }
 
 func (h *OrgHandler) List(w http.ResponseWriter, r *http.Request) {
 	units, err := h.orgs.ListTree(r.Context())
 	if err != nil {
+		logInternalError(r, "list organizational units", err)
 		writeError(w, http.StatusInternalServerError, "could not list organizational units")
 		return
 	}
@@ -41,7 +44,12 @@ func (h *OrgHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 func (h *OrgHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var u model.OrgUnit
-	if err := json.NewDecoder(r.Body).Decode(&u); err != nil || u.Name == "" {
+	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
+		writeError(w, http.StatusBadRequest, "name required")
+		return
+	}
+	u.Name = strings.TrimSpace(u.Name)
+	if u.Name == "" {
 		writeError(w, http.StatusBadRequest, "name required")
 		return
 	}
@@ -56,8 +64,17 @@ func (h *OrgHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 func (h *OrgHandler) Update(w http.ResponseWriter, r *http.Request) {
 	var u model.OrgUnit
-	if err := json.NewDecoder(r.Body).Decode(&u); err != nil || u.Name == "" {
+	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
 		writeError(w, http.StatusBadRequest, "name required")
+		return
+	}
+	u.Name = strings.TrimSpace(u.Name)
+	if u.Name == "" {
+		writeError(w, http.StatusBadRequest, "name required")
+		return
+	}
+	if u.ParentID != nil && *u.ParentID == chi.URLParam(r, "id") {
+		writeError(w, http.StatusBadRequest, "cannot set organizational unit as its own parent")
 		return
 	}
 	updated, err := h.orgs.Update(r.Context(), chi.URLParam(r, "id"), &u)
@@ -84,8 +101,27 @@ func (h *OrgHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OrgHandler) Members(w http.ResponseWriter, r *http.Request) {
-	members, err := h.orgs.GetMembers(r.Context(), chi.URLParam(r, "id"))
+	orgUnitID := chi.URLParam(r, "id")
+	if getUserRole(r) == "manager" {
+		managerID, err := h.users.EmployeeID(r.Context(), getUserID(r))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "employee profile not found")
+			return
+		}
+		allowed, err := h.orgs.IsManagerOfUnit(r.Context(), managerID, orgUnitID)
+		if err != nil {
+			logInternalError(r, "determine organizational scope", err)
+			writeError(w, http.StatusInternalServerError, "could not determine organizational scope")
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+	}
+	members, err := h.orgs.GetMembers(r.Context(), orgUnitID)
 	if err != nil {
+		logInternalError(r, "list organizational members", err)
 		writeError(w, http.StatusInternalServerError, "could not list members")
 		return
 	}

@@ -26,6 +26,7 @@ func NewShiftHandler(s *repository.ShiftRepository, u *repository.UserRepository
 func (h *ShiftHandler) ListPatterns(w http.ResponseWriter, r *http.Request) {
 	v, e := h.shifts.ListPatterns(r.Context())
 	if e != nil {
+		logInternalError(r, "list shift patterns", e)
 		writeError(w, 500, "internal error")
 		return
 	}
@@ -43,6 +44,7 @@ func (h *ShiftHandler) GetPattern(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "pattern not found")
 			return
 		}
+		logInternalError(r, "get shift pattern", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -78,9 +80,26 @@ func (h *ShiftHandler) CreatePattern(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, out)
 }
 func (h *ShiftHandler) UpdatePattern(w http.ResponseWriter, r *http.Request) {
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || len(raw) == 0 {
+		writeError(w, 400, "at least one field must be provided")
+		return
+	}
 	var v model.ShiftPattern
-	if json.NewDecoder(r.Body).Decode(&v) != nil {
+	b, err := json.Marshal(raw)
+	if err != nil || json.Unmarshal(b, &v) != nil {
 		writeError(w, 400, "invalid pattern")
+		return
+	}
+	hasField := false
+	for _, key := range []string{"name", "start_time", "end_time", "is_active"} {
+		if _, ok := raw[key]; ok {
+			hasField = true
+			break
+		}
+	}
+	if !hasField {
+		writeError(w, 400, "at least one field must be provided")
 		return
 	}
 	out, e := h.shifts.UpdatePattern(r.Context(), chi.URLParam(r, "id"), v)
@@ -123,16 +142,23 @@ func (h *ShiftHandler) Assign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, out)
 }
 func (h *ShiftHandler) Roster(w http.ResponseWriter, r *http.Request) {
-	start, _ := time.Parse("2006-01-02", r.URL.Query().Get("start_date"))
-	end, _ := time.Parse("2006-01-02", r.URL.Query().Get("end_date"))
-	if start.IsZero() {
-		start = time.Now()
+	start, err := time.Parse("2006-01-02", r.URL.Query().Get("start_date"))
+	if err != nil {
+		writeError(w, 400, "invalid start date format, use YYYY-MM-DD")
+		return
 	}
-	if end.IsZero() {
-		end = start
+	end, err := time.Parse("2006-01-02", r.URL.Query().Get("end_date"))
+	if err != nil {
+		writeError(w, 400, "invalid end date format, use YYYY-MM-DD")
+		return
+	}
+	if end.Before(start) {
+		writeError(w, 400, "end date must be after start date")
+		return
 	}
 	v, e := h.shifts.ListRoster(r.Context(), start, end)
 	if e != nil {
+		logInternalError(r, "list shift roster", e)
 		writeError(w, 500, "internal error")
 		return
 	}

@@ -1,32 +1,38 @@
 package handler
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hris-app/api/internal/auth"
+	"github.com/hris-app/api/internal/model"
 	"github.com/hris-app/api/internal/repository"
 )
 
 type AuthHandler struct {
-	users         *repository.UserRepository
-	refreshTokens *repository.RefreshTokenRepository
-	audit         *repository.AuditRepository
-	secret        string
-	accessExpiry  time.Duration
-	refreshExpiry time.Duration
+	db              *pgxpool.Pool
+	users           *repository.UserRepository
+	refreshTokens   *repository.RefreshTokenRepository
+	audit           *repository.AuditRepository
+	secret          string
+	bootstrapSecret string
+	accessExpiry    time.Duration
+	refreshExpiry   time.Duration
 }
 
 var bootstrapMu sync.Mutex
 
-func NewAuthHandler(users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, audit *repository.AuditRepository, secret string, accessExpiry, refreshExpiry time.Duration) *AuthHandler {
-	return &AuthHandler{users: users, refreshTokens: refreshTokens, audit: audit, secret: secret, accessExpiry: accessExpiry, refreshExpiry: refreshExpiry}
+func NewAuthHandler(db *pgxpool.Pool, users *repository.UserRepository, refreshTokens *repository.RefreshTokenRepository, audit *repository.AuditRepository, secret, bootstrapSecret string, accessExpiry, refreshExpiry time.Duration) *AuthHandler {
+	return &AuthHandler{db: db, users: users, refreshTokens: refreshTokens, audit: audit, secret: secret, bootstrapSecret: bootstrapSecret, accessExpiry: accessExpiry, refreshExpiry: refreshExpiry}
 }
 
 type credentialsRequest struct {
@@ -88,12 +94,27 @@ func (h *AuthHandler) issueTokens(w http.ResponseWriter, r *http.Request, userID
 
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req credentialsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Password == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "email and password required")
 		return
 	}
-	// ponytail: no password max-length check; bcrypt truncates at 72 bytes. Add when threat model warrants it.
-	// ponytail: no email format validation; add when user-facing error messages needed.
+	req.Email = normalizeEmail(req.Email)
+	if !validEmail(req.Email) {
+		writeError(w, http.StatusBadRequest, "invalid email format")
+		return
+	}
+	if req.Password == "" {
+		writeError(w, http.StatusBadRequest, "email and password required")
+		return
+	}
+	if len(req.Password) < 8 {
+		writeError(w, http.StatusBadRequest, "password must be at least 8 characters")
+		return
+	}
+	if len(req.Password) > 72 {
+		writeError(w, http.StatusBadRequest, "password must not exceed 72 characters")
+		return
+	}
 	hash, err := auth.HashPassword(req.Password)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -119,25 +140,41 @@ func (h *AuthHandler) Bootstrap(w http.ResponseWriter, r *http.Request) {
 	bootstrapMu.Lock()
 	defer bootstrapMu.Unlock()
 
-	hasAdmin, err := h.users.HasAdmin(r.Context())
+	if h.bootstrapSecret != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Bootstrap-Secret")), []byte(h.bootstrapSecret)) != 1 {
+		writeError(w, http.StatusForbidden, "invalid bootstrap secret")
+		return
+	}
+
+	tx, err := h.db.Begin(r.Context())
 	if err != nil {
+		slog.Error("begin bootstrap transaction", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	defer tx.Rollback(r.Context())
+
+	var adminCount int
+	if err := tx.QueryRow(r.Context(), `SELECT COUNT(*) FROM users WHERE role = 'admin'`).Scan(&adminCount); err != nil {
 		slog.Error("check admin user", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if hasAdmin {
+	if h.bootstrapSecret == "" && adminCount > 0 {
 		writeError(w, http.StatusForbidden, "admin already exists")
 		return
 	}
 
-	user, err := h.users.FindByEmail(r.Context(), req.Email)
+	var user model.User
+	err = tx.QueryRow(r.Context(), `SELECT id, email, password_hash, role, is_active, created_at, updated_at FROM users WHERE email = $1`, req.Email).
+		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.IsActive, &user.CreatedAt, &user.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		hash, hashErr := auth.HashPassword(req.Password)
 		if hashErr != nil {
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		user, err = h.users.CreateWithRole(r.Context(), req.Email, hash, "employee")
+		err = tx.QueryRow(r.Context(), `INSERT INTO users (email, password_hash, role, token_version) VALUES ($1, $2, 'employee', 1) RETURNING id, email, password_hash, role, is_active, created_at, updated_at`, req.Email, hash).
+			Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.IsActive, &user.CreatedAt, &user.UpdatedAt)
 	} else if err == nil {
 		if !user.IsActive || !auth.CheckPassword(req.Password, user.PasswordHash) {
 			writeError(w, http.StatusUnauthorized, "invalid credentials")
@@ -152,22 +189,33 @@ func (h *AuthHandler) Bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not create user")
 		return
 	}
-	if err := h.users.SetRole(r.Context(), user.ID, "admin"); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE users SET role = 'admin' WHERE id = $1`, user.ID); err != nil {
 		slog.Error("promote bootstrap user", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if err := h.users.IncrementTokenVersion(r.Context(), user.ID); err != nil {
+	if _, err := tx.Exec(r.Context(), `UPDATE users SET token_version = token_version + 1 WHERE id = $1`, user.ID); err != nil {
 		slog.Error("invalidate bootstrap tokens", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	if err := tx.Commit(r.Context()); err != nil {
+		slog.Error("commit bootstrap transaction", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	slog.Info("security event", "event", "bootstrap_admin_promoted", "user_id", user.ID, "email", user.Email)
 	h.issueTokens(w, r, user.ID, user.Email, "admin", http.StatusOK)
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req credentialsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Email == "" || req.Password == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "email and password required")
+		return
+	}
+	req.Email = normalizeEmail(req.Email)
+	if !validEmail(req.Email) || req.Password == "" {
 		writeError(w, http.StatusBadRequest, "email and password required")
 		return
 	}
@@ -252,19 +300,86 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "account deactivated")
 		return
 	}
-	if err := h.refreshTokens.Delete(r.Context(), req.RefreshToken); err != nil {
-		slog.Error("delete old refresh token", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
-	}
 	role, err := h.users.GetRole(r.Context(), user.ID)
 	if err != nil {
 		slog.Error("get user role", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	access, err := auth.GenerateAccessToken(user.ID, role, h.secret, h.accessExpiry, tokenVersion)
+	if err != nil {
+		slog.Error("generate access token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	refresh, err := auth.GenerateRefreshToken(user.ID, h.secret, h.refreshExpiry, tokenVersion)
+	if err != nil {
+		slog.Error("generate refresh token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	oldTokenHash := repository.HashToken(req.RefreshToken)
+	newTokenHash := repository.HashToken(refresh)
+	tx, err := h.db.Begin(r.Context())
+	if err != nil {
+		slog.Error("failed to begin transaction", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	result, err := tx.Exec(r.Context(),
+		`DELETE FROM refresh_tokens WHERE token = $1 AND user_id = $2`,
+		oldTokenHash, userID)
+	if err != nil {
+		slog.Error("delete old refresh token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if result.RowsAffected() == 0 {
+		slog.Warn("refresh token reuse detected", "user_id", userID)
+		if _, err := tx.Exec(r.Context(), `DELETE FROM refresh_tokens WHERE user_id = $1`, userID); err != nil {
+			slog.Error("delete reused user's refresh tokens", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if err := tx.Commit(r.Context()); err != nil {
+			slog.Error("commit refresh token reuse cleanup", "err", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		writeError(w, http.StatusUnauthorized, "invalid refresh token")
+		return
+	}
+	if _, err = tx.Exec(r.Context(),
+		`INSERT INTO refresh_tokens (user_id, token, token_version, expires_at) VALUES ($1, $2, $3, $4)`,
+		userID, newTokenHash, tokenVersion, time.Now().Add(h.refreshExpiry)); err != nil {
+		slog.Error("store rotated refresh token", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		slog.Error("commit refresh token rotation", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	logAudit(r.Context(), h.audit, "refresh", "user", user.ID, user.ID, auditIP(r), nil, map[string]any{"success": true}, nil)
-	h.issueTokens(w, r, user.ID, user.Email, role, http.StatusOK)
+	writeJSON(w, http.StatusOK, tokenResponse{
+		AccessToken:  access,
+		RefreshToken: refresh,
+		User:         &tokenUser{ID: user.ID, Email: user.Email, Role: role},
+	})
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func validEmail(email string) bool {
+	if email == "" || strings.Count(email, "@") != 1 {
+		return false
+	}
+	parts := strings.SplitN(email, "@", 2)
+	return parts[0] != "" && parts[1] != "" && strings.Contains(parts[1], ".")
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {

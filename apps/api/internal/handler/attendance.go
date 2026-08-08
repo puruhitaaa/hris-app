@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,6 +27,9 @@ func NewAttendanceHandler(attendance *repository.AttendanceRepository, users *re
 }
 
 func (h *AttendanceHandler) ClockIn(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	employeeID, ok := h.employeeID(w, r)
 	if !ok {
 		return
@@ -34,6 +38,7 @@ func (h *AttendanceHandler) ClockIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "already clocked in today")
 		return
 	} else if !errors.Is(err, pgx.ErrNoRows) {
+		logInternalError(r, "check today's attendance", err)
 		writeError(w, http.StatusInternalServerError, "could not check today's attendance")
 		return
 	}
@@ -47,6 +52,9 @@ func (h *AttendanceHandler) ClockIn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AttendanceHandler) ClockOut(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	employeeID, ok := h.employeeID(w, r)
 	if !ok {
 		return
@@ -57,6 +65,7 @@ func (h *AttendanceHandler) ClockOut(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "no open attendance record for today")
 			return
 		}
+		logInternalError(r, "clock out", err)
 		writeError(w, http.StatusInternalServerError, "could not clock out")
 		return
 	}
@@ -65,6 +74,9 @@ func (h *AttendanceHandler) ClockOut(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AttendanceHandler) My(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	employeeID, ok := h.employeeID(w, r)
 	if !ok {
 		return
@@ -74,6 +86,7 @@ func (h *AttendanceHandler) My(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := h.attendance.ListMy(r.Context(), employeeID, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	if err != nil {
+		logInternalError(r, "list attendance", err)
 		writeError(w, http.StatusInternalServerError, "could not list attendance")
 		return
 	}
@@ -81,6 +94,9 @@ func (h *AttendanceHandler) My(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AttendanceHandler) Team(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	if !validRange(w, r) {
 		return
 	}
@@ -93,12 +109,14 @@ func (h *AttendanceHandler) Team(w http.ResponseWriter, r *http.Request) {
 		var err error
 		employeeIDs, err = h.org.ManagedEmployeeIDs(r.Context(), manager)
 		if err != nil {
+			logInternalError(r, "determine team", err)
 			writeError(w, http.StatusInternalServerError, "could not determine team")
 			return
 		}
 	}
 	v, err := h.attendance.ListTeam(r.Context(), employeeIDs, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	if err != nil {
+		logInternalError(r, "list team attendance", err)
 		writeError(w, http.StatusInternalServerError, "could not list team attendance")
 		return
 	}
@@ -106,6 +124,9 @@ func (h *AttendanceHandler) Team(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AttendanceHandler) All(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	if !validRange(w, r) {
 		return
 	}
@@ -113,6 +134,7 @@ func (h *AttendanceHandler) All(w http.ResponseWriter, r *http.Request) {
 	v, err := h.attendance.ListAll(r.Context(), r.URL.Query().Get("from"), r.URL.Query().Get("to"),
 		r.URL.Query().Get("department"), r.URL.Query().Get("status"), r.URL.Query().Get("employee_id"), limit, offset)
 	if err != nil {
+		logInternalError(r, "list all attendance", err)
 		writeError(w, http.StatusInternalServerError, "could not list attendance")
 		return
 	}
@@ -120,6 +142,9 @@ func (h *AttendanceHandler) All(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AttendanceHandler) SubmitCorrection(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	employeeID, ok := h.employeeID(w, r)
 	if !ok {
 		return
@@ -162,11 +187,38 @@ func (h *AttendanceHandler) SubmitCorrection(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *AttendanceHandler) Corrections(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	status, employeeID := r.URL.Query().Get("status"), r.URL.Query().Get("employee_id")
 	v, err := h.attendance.ListCorrections(r.Context(), status, employeeID)
 	if err != nil {
+		logInternalError(r, "list attendance corrections", err)
 		writeError(w, http.StatusInternalServerError, "could not list corrections")
 		return
+	}
+	if getUserRole(r) == "manager" {
+		managerID, ok := h.employeeID(w, r)
+		if !ok {
+			return
+		}
+		managed, err := h.org.ManagedEmployeeIDs(r.Context(), managerID)
+		if err != nil {
+			logInternalError(r, "determine correction team", err)
+			writeError(w, http.StatusInternalServerError, "could not determine team")
+			return
+		}
+		allowed := make(map[string]struct{}, len(managed))
+		for _, id := range managed {
+			allowed[id] = struct{}{}
+		}
+		filtered := v[:0]
+		for _, correction := range v {
+			if _, ok := allowed[correction.RequestedBy]; ok {
+				filtered = append(filtered, correction)
+			}
+		}
+		v = filtered
 	}
 	writeJSON(w, http.StatusOK, v)
 }
@@ -180,6 +232,9 @@ func (h *AttendanceHandler) RejectCorrection(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *AttendanceHandler) reviewCorrection(w http.ResponseWriter, r *http.Request, approve bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	reviewer, ok := h.employeeID(w, r)
 	if !ok {
 		return
@@ -192,8 +247,29 @@ func (h *AttendanceHandler) reviewCorrection(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	id := chi.URLParam(r, "id")
+	correction, err := h.attendance.FindCorrection(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "pending correction not found")
+			return
+		}
+		logInternalError(r, "load correction", err)
+		writeError(w, http.StatusInternalServerError, "could not load correction")
+		return
+	}
+	if getUserRole(r) == "manager" {
+		allowed, err := h.org.IsManagerOf(r.Context(), reviewer, correction.RequestedBy)
+		if err != nil {
+			logInternalError(r, "determine correction team access", err)
+			writeError(w, http.StatusInternalServerError, "could not determine team access")
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+	}
 	var v *model.AttendanceCorrection
-	var err error
 	if approve {
 		v, err = h.attendance.ApproveCorrection(r.Context(), id, reviewer, req.Comment)
 	} else {
@@ -216,8 +292,12 @@ func (h *AttendanceHandler) reviewCorrection(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *AttendanceHandler) Holidays(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	v, err := h.attendance.ListHolidays(r.Context())
 	if err != nil {
+		logInternalError(r, "list holidays", err)
 		writeError(w, http.StatusInternalServerError, "could not list holidays")
 		return
 	}
@@ -225,6 +305,9 @@ func (h *AttendanceHandler) Holidays(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AttendanceHandler) CreateHoliday(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	var hday model.Holiday
 	if json.NewDecoder(r.Body).Decode(&hday) != nil || strings.TrimSpace(hday.Name) == "" {
 		writeError(w, http.StatusBadRequest, "name required")
@@ -244,6 +327,9 @@ func (h *AttendanceHandler) CreateHoliday(w http.ResponseWriter, r *http.Request
 }
 
 func (h *AttendanceHandler) DeleteHoliday(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
 	if err := h.attendance.DeleteHoliday(r.Context(), chi.URLParam(r, "id")); err != nil {
 		writeError(w, http.StatusNotFound, "holiday not found")
 		return
@@ -261,13 +347,27 @@ func (h *AttendanceHandler) employeeID(w http.ResponseWriter, r *http.Request) (
 }
 
 func validRange(w http.ResponseWriter, r *http.Request) bool {
-	for _, key := range []string{"from", "to"} {
-		if value := r.URL.Query().Get(key); value != "" {
-			if _, err := time.Parse("2006-01-02", value); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid "+key+" date")
-				return false
-			}
+	fromValue, toValue := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	var from, to time.Time
+	if fromValue != "" {
+		var err error
+		from, err = time.Parse("2006-01-02", fromValue)
+		if err != nil || from.IsZero() {
+			writeError(w, http.StatusBadRequest, "invalid date format, use YYYY-MM-DD")
+			return false
 		}
+	}
+	if toValue != "" {
+		var err error
+		to, err = time.Parse("2006-01-02", toValue)
+		if err != nil || to.IsZero() {
+			writeError(w, http.StatusBadRequest, "invalid date format, use YYYY-MM-DD")
+			return false
+		}
+	}
+	if fromValue != "" && toValue != "" && to.Before(from) {
+		writeError(w, http.StatusBadRequest, "end date must be after start date")
+		return false
 	}
 	return true
 }

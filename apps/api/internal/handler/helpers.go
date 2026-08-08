@@ -2,11 +2,26 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/hris-app/api/internal/middleware"
 )
+
+func logInternalError(r *http.Request, op string, err error) {
+	requestID := chimiddleware.GetReqID(r.Context())
+	userID, _ := middleware.UserID(r.Context())
+	slog.Error("internal error",
+		"op", op,
+		"error", err,
+		"request_id", requestID,
+		"user_id", userID,
+		"method", r.Method,
+		"path", r.URL.Path,
+	)
+}
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
